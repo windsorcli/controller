@@ -148,3 +148,38 @@ func TestCleanerKeepsNewSecretWithSameName(t *testing.T) {
 	}
 	f.wantSecret("prod-1", true)
 }
+
+// TestCleanerSeesRunOfChangedContext makes the run and changes its Context
+// between the two lists of the cleaner.
+func TestCleanerSeesRunOfChangedContext(t *testing.T) {
+	t.Parallel()
+	f := newCleaner(t)
+	f.secret("prod-1")
+	f.secret("prod-2")
+	name := func(secret string) {
+		f.must(f.WriteContext(f.Context(), "prod", engine.ContextSpec{
+			ID: "prod", Secret: secret, Blueprint: []byte(`{}`), Drift: engine.Drift{Action: "Report", Interval: time.Hour},
+		}))
+	}
+	name("prod-1")
+	scheme, err := kube.NewScheme()
+	f.must(err)
+	base, err := client.NewWithWatch(restConfig, client.Options{Scheme: scheme})
+	f.must(err)
+	lists := 0
+	c := interceptor.NewClient(base, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			// The first list is the one of the Secrets.
+			if lists++; lists == 3 {
+				f.run("prod-1", "prod-1", v1alpha1.RunPlanning)
+				name("prod-2")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	f.cleanWith(c, 0)
+	if lists != 3 {
+		t.Errorf("the cleaner does %d lists, want 3", lists)
+	}
+	f.wantSecret("prod-1", true)
+}

@@ -105,16 +105,17 @@ func (c *Cleaner) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile
 	return reconcile.Result{RequeueAfter: next}, errors.Join(errs...)
 }
 
-// used returns the names of the Secrets that are in use. It reads the runs before
-// the contexts, because a run gets its Secret from a Context.
+// used returns the names of the Secrets that are in use. It reads the
+// contexts before the runs, because a Context can name another Secret as soon as
+// it has a run for this one.
 func (c *Cleaner) used(ctx context.Context) (map[string]bool, error) {
-	var runs v1alpha1.RunList
-	if err := c.client.List(ctx, &runs, client.InNamespace(c.namespace)); err != nil {
-		return nil, storeError(err, "list the runs")
-	}
 	var contexts v1alpha1.ContextList
 	if err := c.client.List(ctx, &contexts, client.InNamespace(c.namespace)); err != nil {
 		return nil, storeError(err, "list the contexts")
+	}
+	var runs v1alpha1.RunList
+	if err := c.client.List(ctx, &runs, client.InNamespace(c.namespace)); err != nil {
+		return nil, storeError(err, "list the runs")
 	}
 
 	used, kept := map[string]bool{}, map[string]bool{}
