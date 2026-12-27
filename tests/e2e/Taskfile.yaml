@@ -7,8 +7,6 @@ vars:
   E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}'
   E2E_KUBECONFIG: '{{.E2E_DIR}}/kubeconfig'
 
-set: [pipefail]
-
 tasks:
   default:
     desc: Start a cluster, run the end-to-end tests, and remove the cluster
@@ -22,6 +20,8 @@ tasks:
 
   up:
     desc: Start a kind cluster with Flux and an OCI registry
+    # Task ignores a `set` at the top of an included Taskfile.
+    set: [pipefail]
     cmds:
       - mkdir -p "{{.E2E_DIR}}"
       - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/registry-auth
@@ -37,6 +37,7 @@ tasks:
 
   test:
     desc: Run the end-to-end tests in the cluster. Pass arguments to Chainsaw after --
+    set: [pipefail]
     cmds:
       - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff
       - docker build --file tests/e2e/Dockerfile --tag windsor-stub:dev .

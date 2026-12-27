@@ -1,5 +1,16 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+# With the systemd cgroup driver, systemd can remove the cgroup of a stopped
+# container before containerd reads its count of out-of-memory kills. Kubernetes
+# then gives the reason Error, where a test expects OOMKilled.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
+      SystemdCgroup = false
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    cgroupDriver: cgroupfs
 nodes:
   - role: control-plane
     extraPortMappings:
