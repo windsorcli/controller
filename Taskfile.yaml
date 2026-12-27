@@ -1,0 +1,52 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Build, lint, and test
+    cmds:
+      - task: build
+      - task: lint
+      - task: lint:imports
+      - task: test
+
+  build:
+    desc: Build the controller and runner binaries into ./bin
+    cmds:
+      - go build -o bin/ ./cmd/...
+
+  test:
+    desc: Run the unit tests
+    cmds:
+      - go test -race ./...
+
+  fmt:
+    desc: Format the Go sources
+    cmds:
+      - golangci-lint fmt
+
+  lint:
+    desc: Check go.mod, formatting, and lint rules
+    cmds:
+      - go mod tidy -diff
+      - golangci-lint run
+
+  lint:imports:
+    desc: Check that lint refuses a Kubernetes import in internal/engine and internal/runner
+    cmds:
+      - defer: rm -f internal/engine/importprobe.go internal/runner/importprobe.go
+      - |
+        for pkg in engine runner; do
+          printf 'package %s\n\nimport _ "k8s.io/apimachinery/pkg/runtime"\n' "$pkg" > "internal/$pkg/importprobe.go"
+        done
+        # depguard alone skips type checking, so the probe needs no k8s.io module in go.mod.
+        out=$(golangci-lint run --enable-only depguard 2>&1) || true
+        echo "$out"
+        for pkg in engine runner; do
+          echo "$out" | grep -q "internal/$pkg/importprobe.go.*(depguard)" || { echo "Lint accepts a Kubernetes import in internal/$pkg. Fix the depguard rule in .golangci.yaml."; exit 1; }
+        done
+
+  images:
+    desc: Build the controller and runner images for this host
+    cmds:
+      - docker build --target controller -t controller:dev .
+      - docker build --target runner -t runner:dev .
