@@ -47,7 +47,13 @@ tasks:
         KUBECONFIG="{{.E2E_KUBECONFIG}}" \
         DOCKER_CONFIG="{{.E2E_DIR}}/docker" \
         E2E_REGISTRY="localhost:${host##*:}" \
-        chainsaw test --config tests/e2e/chainsaw.yaml tests/e2e {{.CLI_ARGS}}
+        chainsaw test --config tests/e2e/chainsaw.yaml tests/e2e {{.CLI_ARGS}} | tee "{{.E2E_DIR}}/test.log"
+      # Chainsaw succeeds when its arguments match no test.
+      - |
+        if ! grep -q '^- Passed *tests [1-9]' "{{.E2E_DIR}}/test.log"; then
+          echo "No test ran. Check the arguments after --."
+          exit 1
+        fi
 
   down:
     desc: Remove the cluster of the end-to-end tests
