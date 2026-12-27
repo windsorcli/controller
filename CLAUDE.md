@@ -13,6 +13,8 @@ composition and the apply, so this repo MUST NOT implement them again.
 | `config/crd` | The CRDs, generated from the Go types |
 | `cmd/controller`, `cmd/runner` | The two programs, one image each |
 | `internal/engine` | The rules and phases of a run |
+| `internal/engine/enginetest` | The contract tests for a `Store` and a `Runner` |
+| `internal/engine/memory`, `internal/engine/local` | A store in memory and a runner with local processes, for tests only |
 | `internal/kube` | The engine's storage and command execution on Kubernetes |
 | `internal/runner` | The program in a run's container |
 | `tests/e2e` | The tests against a cluster, and the stub `windsor` they use |
@@ -37,6 +39,15 @@ start a local Kubernetes API server, which `task test` downloads. Each
 default and each validation rule MUST have a test there. Tests against a
 cluster are [Chainsaw](https://kyverno.github.io/chainsaw/) tests in
 `tests/e2e`. Do not write shell tests.
+
+### Contract tests
+
+Each `Store` MUST pass `enginetest.TestStore`, and each `Runner` MUST pass
+`enginetest.TestRunner`. A new adapter calls them from its own `_test.go`
+file; `internal/engine/memory/store_test.go` is an example. When the engine
+starts to rely on a new behavior of an adapter, add it to these tests. Only a
+test may import `enginetest`, `memory`, or `local`. The `test-only` rule in
+`.golangci.yaml` enforces this.
 
 ### Tests against a cluster
 

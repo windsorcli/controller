@@ -58,18 +58,20 @@ func standIn(data string) int {
 	}
 	if behavior.Outcome != nil {
 		path := os.Args[slices.Index(os.Args, "--outcome")+1]
-		if err := os.WriteFile(path, behavior.Outcome, 0o600); err != nil {
+		if err := os.WriteFile(path, behavior.Outcome, 0o600); err != nil { //nolint:gosec // The runner gives the path.
 			return 102
 		}
 	}
 	return behavior.ExitCode
 }
 
-// behaviors is what each command does, by its name.
+// behaviors is what each command does, by its name, or by its kind when the name
+// is not in the list.
 type behaviors struct {
-	mu   sync.Mutex
-	list map[string]enginetest.Behavior
-	more []string
+	mu     sync.Mutex
+	list   map[string]enginetest.Behavior
+	byKind map[engine.CommandKind]enginetest.Behavior
+	more   []string
 }
 
 func (b *behaviors) prepare(_ context.Context, c engine.Command, behavior enginetest.Behavior) error {
@@ -85,7 +87,11 @@ func (b *behaviors) prepare(_ context.Context, c engine.Command, behavior engine
 func (b *behaviors) env(c engine.Command) []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	data, err := json.Marshal(b.list[c.Name])
+	behavior, ok := b.list[c.Name]
+	if !ok {
+		behavior = b.byKind[c.Kind]
+	}
+	data, err := json.Marshal(behavior)
 	if err != nil {
 		panic(err)
 	}

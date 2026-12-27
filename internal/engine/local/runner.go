@@ -182,7 +182,7 @@ func (r *Runner) run(ctx context.Context, c *command) (engine.State, string) {
 		return engine.StateLost, "the runner lost the process"
 	}
 	code := process.ProcessState.ExitCode()
-	document, err := os.ReadFile(filepath.Join(dir, "outcome.json"))
+	document, err := os.ReadFile(filepath.Join(dir, "outcome.json")) //nolint:gosec // The runner made the directory.
 	switch {
 	case err == nil:
 		// The report belongs to a command that ended, so it does not stop with ctx.

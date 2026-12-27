@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -329,7 +330,7 @@ func concurrentUpdates(t storeTest) {
 	r := t.run("prod-1", t.context("prod"))
 	t.oneSucceeds(engine.ErrConflict, func(i int, store engine.Store) error {
 		changed := r
-		changed.Status.PlanRef = string(rune('a' + i))
+		changed.Status.PlanRef = fmt.Sprint("plan-", i)
 		_, err := store.UpdateRunStatus(t.ctx, changed)
 		return err
 	})
@@ -475,9 +476,10 @@ func largePlan(t storeTest) {
 	r := t.run("prod-1", t.context("prod"))
 	// Random text does not get smaller when an adapter compresses it.
 	source := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // The text is not a secret.
+	const letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 	document := make([]byte, 4<<20)
 	for i := range document {
-		document[i] = byte('0' + source.IntN(75))
+		document[i] = letters[source.IntN(len(letters))]
 	}
 	ref, err := t.store.CreatePlan(t.ctx, r.Name, document)
 	var tooLarge *engine.TooLargeError
