@@ -1,0 +1,44 @@
+# Approves a Run of a Context as the user of the test.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: approve
+spec:
+  bindings:
+    - name: context
+      value: smoke
+    - name: generation
+      value: 1
+    # The phase of the Run to approve.
+    - name: phase
+      value: Held
+    # The digest to approve. When it is empty, it is the digest of the Run.
+    - name: digest
+      value: ''
+    - name: approval
+      value: approval
+  try:
+    - command:
+        entrypoint: kubectl
+        args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+        skipLogOutput: true
+        outputs:
+          - name: run
+            value: (json_parse($stdout).items[?spec.contextRef.name == $context && spec.contextRef.generation == $generation && status.phase == $phase] | [0])
+    - command:
+        entrypoint: kubectl
+        args: [auth, whoami, --output=json]
+        outputs:
+          - name: user
+            value: (json_parse($stdout).status.userInfo.username)
+    - create:
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Approval
+          metadata:
+            name: ($approval)
+          spec:
+            runRef:
+              name: ($run.metadata.name)
+            planDigest: ($digest || $run.status.planDigest)
+            approvedBy: ($user)

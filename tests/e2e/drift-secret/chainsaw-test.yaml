@@ -1,0 +1,118 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-secret
+spec:
+  description: >-
+    A changed Secret in a target namespace gives the condition Drifted with its
+    name. Without the Role that lets the plan Job read the Secret, the same
+    change gives no drift, and the next run has no hold.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  writeSecrets: true
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Report}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: change the Secret
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: apps
+              stringData:
+                token: changed
+    - name: wait for the drift
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  count: 1
+                  objects:
+                    - {kind: Secret, namespace: apps, name: app-token}
+                (conditions[?type == 'Drifted'] | [0]):
+                  status: 'True'
+    - name: delete the Role
+      try:
+        - delete:
+            ref:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: Role
+              name: windsor-plan-secrets
+              namespace: apps
+    - name: wait for a check with no drift
+      use:
+        template: ../steps/no-drift.yaml
+    - name: check that the Secret is still changed
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: apps
+              data:
+                token: (base64_encode('changed'))
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Report}
+    - name: wait for the second run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+    - name: check that no run had a hold
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 2
+                trigger: Handoff
+              status:
+                changes:
+                  unknown: 1
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items[?length(status.holds || `[]`) > `0`])): 0

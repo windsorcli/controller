@@ -1,0 +1,6 @@
+secrets:
+  - name: app-token
+    kustomization: app
+    namespaces: [apps]
+    data:
+      token: example-app-token

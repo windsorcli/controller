@@ -1,0 +1,150 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: secret-leaves-input
+spec:
+  description: >-
+    The next input has the name of a Secret that left the blueprint, also when
+    only a failed apply wrote it. The run holds its delete. After an approval
+    the delete applies, and the apply Job finds the same plan.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  writeSecrets: true
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: secrets
+              value: first.yaml
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: make the next apply fail after it writes the new Secret
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  writeSecrets: true
+                apply:
+                  error: {class: Internal, message: The test stops the apply., afterWrites: 1}
+    - name: hand off one more Secret
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: secrets
+              value: second.yaml
+    - name: wait for the second run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Failed
+    - name: check that the failed apply wrote the new Secret
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: new-token
+                namespace: apps
+    - name: make the next apply succeed
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  writeSecrets: true
+    - name: hand off an input with one Secret
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: secrets
+              value: third.yaml
+    - name: wait for the third run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+            - name: phase
+              value: Held
+    - name: check the input and the holds of the run
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 3
+                input:
+                  (sort_by(previousSecrets, &name)):
+                    - {namespace: apps, name: app-token}
+                    - {namespace: apps, name: new-token}
+                    - {namespace: apps, name: old-token}
+              status:
+                (sort_by(holds, &object.name)):
+                  - reason: DeleteNotShown
+                    object: {kind: Secret, namespace: apps, name: new-token}
+                  - reason: DeleteNotShown
+                    object: {kind: Secret, namespace: apps, name: old-token}
+                (apply == null): true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: old-token
+                namespace: apps
+    - name: approve the run
+      use:
+        template: ../steps/approve.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: wait for the third run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: check the Secrets and that no other run started
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, secrets, --namespace=apps, --output=json]
+            skipLogOutput: true
+            check:
+              (json_parse($stdout).items[].metadata.name): [app-token]
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items[?spec.contextRef.generation == `3`])): 1

@@ -1,0 +1,118 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: approve-held-run
+spec:
+  description: >-
+    An Approval with the full digest of the plan starts the apply of a held run.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  removed:
+                    - {apiVersion: v1, kind: ConfigMap, namespace: apps, name: old}
+    - name: set up the object to delete
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml
+    - name: approve the run
+      use:
+        template: ../steps/approve.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check the result of the run
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [auth, whoami, --output=json]
+            outputs:
+              - name: user
+                value: (json_parse($stdout).status.userInfo.username)
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                approval:
+                  name: approval
+                  approvedBy: ($user)
+                apply:
+                  outcome:
+                    result: Succeeded
+                    clusterChanged: true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        - error:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 1

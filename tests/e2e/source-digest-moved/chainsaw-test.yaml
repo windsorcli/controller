@@ -1,0 +1,292 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: source-digest-moved
+spec:
+  description: >-
+    A new digest under the same version holds the run with the reason
+    SourceChanged, also when the plan has creates only. The controller also
+    finds the new digest after a return to an older version, and after a failed
+    apply.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: one, namespace: apps}
+                      data: {version: v1}
+    - name: set up the first handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: make the next run create an object
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: two, namespace: apps}
+                      data: {version: v1}
+    - name: hand off another artifact with the same tag
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: ../shared/blueprint/v2
+    - name: wait for run 2 to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+    - name: wait for run 2 to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Held
+    - name: check the hold of run 2
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 2
+              status:
+                (length(holds || `[]`)): 1
+                (holds[0].reason): SourceChanged
+                (holds[0].object.name == 'core' || contains(holds[0].message || '', 'core')): true
+                changes:
+                  (create > `0`): true
+                  (change || `0`): 0
+                  (delete || `0`): 0
+                (apply == null): true
+    - name: check that the Context shows the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: hand off another tag
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: ../shared/blueprint/v2
+            - name: repository
+              value: blueprint:v2
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    sources:
+                      - name: core
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint:v2
+                        secretName: registry
+    - name: wait for run 3 to apply
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: make the next run create another object
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: three, namespace: apps}
+                      data: {version: v1}
+    - name: return to the first tag with another artifact
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: ../shared/blueprint/v2
+    - name: wait for run 4 to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 4
+    - name: wait for run 4 to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 4
+            - name: phase
+              value: Held
+    - name: check the hold of run 4
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 4
+              status:
+                (length(holds || `[]`)): 1
+                (holds[0].reason): SourceChanged
+                (holds[0].object.name == 'core' || contains(holds[0].message || '', 'core')): true
+                changes:
+                  (create > `0`): true
+                  (change || `0`): 0
+                  (delete || `0`): 0
+                (apply == null): true
+    - name: make the next apply fail after a write
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: three, namespace: apps}
+                      data: {version: v1}
+                apply:
+                  error: {class: Internal, message: The test stops the apply., afterWrites: 1}
+    - name: hand off a third tag
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: repository
+              value: blueprint:v3
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    sources:
+                      - name: core
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint:v3
+                        secretName: registry
+    - name: wait for run 5 to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 5
+            - name: phase
+              value: Failed
+    - name: make the next run create one more object
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: four, namespace: apps}
+                      data: {version: v1}
+    - name: hand off another artifact with the third tag
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: ../shared/blueprint/v2
+            - name: repository
+              value: blueprint:v3
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    sources:
+                      - name: core
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint:v3
+                        secretName: registry
+    - name: wait for run 6 to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 6
+    - name: wait for run 6 to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 6
+            - name: phase
+              value: Held
+    - name: check the hold of run 6
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 6
+              status:
+                (length(holds || `[]`)): 1
+                (holds[0].reason): SourceChanged
+                (holds[0].object.name == 'core' || contains(holds[0].message || '', 'core')): true
+                changes:
+                  (create > `0`): true
+                  (change || `0`): 0
+                  (delete || `0`): 0
+                (apply == null): true
+    - name: check that no held run applied
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, configmaps, --namespace=apps, --output=json]
+            check:
+              (sort(json_parse($stdout).items[].metadata.name | [?@ != 'kube-root-ca.crt'])): [one, three, two]

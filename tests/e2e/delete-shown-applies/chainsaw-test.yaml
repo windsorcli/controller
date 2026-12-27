@@ -1,0 +1,90 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: delete-shown-applies
+spec:
+  description: >-
+    A delete that removals lists runs with no approval, also the delete of an
+    object in a Kustomization that leaves the blueprint.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  removed:
+                    - {apiVersion: v1, kind: ConfigMap, namespace: apps, name: old}
+                  kustomizations:
+                    - name: old-app
+                      inventory: [apps_web_apps_Deployment]
+    - name: set up the object to delete
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  removals:
+                    - {kind: ConfigMap, namespace: apps, name: old}
+                    - {group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: old-app}
+                    - {group: apps, kind: Deployment, namespace: apps, name: web}
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check that the run had no hold and no approval
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                changes:
+                  create: 1
+                  delete: 3
+                (length(holds || `[]`)): 0
+                (approval == null): true
+    - name: check the objects
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        - error:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps

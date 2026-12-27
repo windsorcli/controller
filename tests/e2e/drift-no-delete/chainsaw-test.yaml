@@ -1,0 +1,106 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-no-delete
+spec:
+  description: >-
+    A repair does not delete an object. When a repair needs a delete, the
+    controller reports the drift and does not start the repair, also when
+    removals lists the object.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+                  removals:
+                    - {kind: ConfigMap, namespace: apps, name: old}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: create an object that a repair would delete
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps
+    - name: make the checks find a delete and a change
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v2}
+                  removed:
+                    - {apiVersion: v1, kind: ConfigMap, namespace: apps, name: old}
+    - name: wait for the drift
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  (length((objects || `[]`)[?kind == 'ConfigMap' && namespace == 'apps' && name == 'settings'])): 1
+                (conditions[?type == 'Drifted'] | [0]):
+                  status: 'True'
+        - sleep:
+            duration: 15s
+    - name: check that no repair started
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: old
+                namespace: apps
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                trigger: Repair
+              status:
+                (apply != null): true

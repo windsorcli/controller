@@ -1,0 +1,195 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: suspend
+spec:
+  description: >-
+    A suspended Context starts no run, no drift check, and no repair. When
+    suspend ends, the controller starts no run and no repair before a new
+    handoff, because its input can be older than what windsor wrote.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: suspend the Context
+      try:
+        - patch:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              spec:
+                suspend: true
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                observedGeneration: 2
+        - error:
+            timeout: 1m
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              (contains(['Applied', 'Checked', 'Failed'], status.phase)): false
+    - name: check that nothing starts while the Context is suspended
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: before
+                value: (sort(json_parse($stdout).items[].metadata.name))
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+        # Two times the interval of the drift checks.
+        - sleep:
+            duration: 25s
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (sort(json_parse($stdout).items[].metadata.name)): ($before)
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+    - name: end the suspension
+      try:
+        - patch:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              spec:
+                suspend: false
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                observedGeneration: 3
+        - sleep:
+            duration: 25s
+    - name: check that no run and no repair started
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (json_parse($stdout).items[?spec.trigger != 'DriftCheck'].spec.contextRef.generation): [1]
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+    - name: wait for the run of the new handoff to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 4
+    - name: check that the new run wrote the object
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+    - name: hand off with suspend
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+                  suspend: true
+    - name: check that the suspended handoff starts no run
+      try:
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                observedGeneration: 5
+        - sleep:
+            duration: 15s
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 5

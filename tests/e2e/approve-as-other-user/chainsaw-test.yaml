@@ -1,0 +1,76 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: approve-as-other-user
+spec:
+  description: >-
+    The API server refuses an Approval whose approvedBy is not the user who
+    creates it.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: wait for the admission policy
+      try:
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingAdmissionPolicyBinding
+              spec:
+                (contains(validationActions || `[]`, 'Deny')): true
+        # The API server loads a new policy after a short delay.
+        - sleep:
+            duration: 5s
+    - name: let another user create approvals
+      try:
+        - create:
+            resource:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: Role
+              metadata:
+                name: approver
+              rules:
+                - apiGroups: [windsorcli.dev]
+                  resources: [approvals]
+                  verbs: [create, get]
+        - create:
+            resource:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: approver
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: Role
+                name: approver
+              subjects:
+                - apiGroup: rbac.authorization.k8s.io
+                  kind: User
+                  name: alice
+    - name: approve in the name of the administrator
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [create, --namespace=$NAMESPACE, --filename=as-admin.yaml, --as=alice]
+            check:
+              ($error != null): true
+              (contains($stderr, 'ValidatingAdmissionPolicy')): true
+    - name: approve as the administrator in the name of the other user
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [create, --namespace=$NAMESPACE, --filename=as-alice.yaml]
+            check:
+              ($error != null): true
+              (contains($stderr, 'ValidatingAdmissionPolicy')): true
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+    - name: approve in the own name
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [create, --namespace=$NAMESPACE, --filename=as-alice.yaml, --as=alice]

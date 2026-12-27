@@ -1,0 +1,129 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-report
+spec:
+  description: >-
+    With the action Report, a changed ConfigMap gives the condition Drifted
+    with its name, and the controller writes nothing.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Report}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for a check that finds no drift
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+                trigger: DriftCheck
+              status:
+                phase: Checked
+    - name: check that there is no drift
+      use:
+        template: ../steps/no-drift.yaml
+    - name: change the ConfigMap
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+    - name: wait for the drift
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  count: 1
+                  objects:
+                    - {kind: ConfigMap, namespace: apps, name: settings}
+                (conditions[?type == 'Drifted'] | [0]):
+                  status: 'True'
+                  (contains(message || '', 'Terraform layer not observed')): true
+        - command:
+            entrypoint: probe
+            args: [metrics, 'windsor_context_drift_objects{context="smoke"} = 1']
+    - name: wait for one more check
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, contexts.windsorcli.dev, smoke, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: checked
+                value: (json_parse($stdout).status.drift.checkedAt)
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  count: 1
+                  (checkedAt != $checked): true
+    - name: check that the controller wrote nothing
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                trigger: Repair
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                trigger: DriftCheck
+              status:
+                (apply != null): true
