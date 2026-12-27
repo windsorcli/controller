@@ -108,7 +108,8 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 	host := fmt.Sprintf("%s.%s.svc", o.Service, o.Namespace)
 	o.Job.Endpoint, o.Job.CAConfigMap = "https://"+host, caConfigMap
 	store := NewStore(direct, o.Namespace)
-	store.RecordEvents(m.GetEventRecorder("windsor-controller"))
+	// The controller has the right to write events of the core group only.
+	store.RecordEvents(m.GetEventRecorderFor("windsor-controller")) //nolint:staticcheck // the new recorder writes to events.k8s.io
 	e := engine.New(engine.Options{
 		Store:           store,
 		Runner:          NewRunner(direct, o.Namespace, o.Job),

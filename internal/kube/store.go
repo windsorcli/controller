@@ -13,7 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/windsorcli/controller/api/v1alpha1"
@@ -36,7 +36,7 @@ const (
 type Store struct {
 	client    client.Client
 	namespace string
-	events    events.EventRecorder
+	events    record.EventRecorder
 }
 
 var _ engine.Store = (*Store)(nil)

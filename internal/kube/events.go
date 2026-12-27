@@ -2,18 +2,15 @@ package kube
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/tools/record"
 
 	"github.com/windsorcli/controller/api/v1alpha1"
 	"github.com/windsorcli/controller/internal/engine"
 )
 
-// eventAction is what the controller does when it reports a phase.
-const eventAction = "Run"
-
 // RecordEvents makes the store record an event on a Run for each phase that it
 // stores.
-func (s *Store) RecordEvents(recorder events.EventRecorder) { s.events = recorder }
+func (s *Store) RecordEvents(recorder record.EventRecorder) { s.events = recorder }
 
 // announce records the phase of run when it differs from the one before. The
 // reason of the event is the phase, and a phase that stops the run is a
@@ -34,6 +31,6 @@ func (s *Store) announce(before, run *v1alpha1.Run) {
 			reason = c.Reason
 		}
 	}
-	s.events.Eventf(run, nil, kind, string(phase), eventAction, "run %s of the context %s is %s, reason %s",
+	s.events.Eventf(run, kind, string(phase), "run %s of the context %s is %s, reason %s",
 		run.Name, run.Spec.ContextRef.Name, phase, reason)
 }

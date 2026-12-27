@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/tools/record"
 
 	"github.com/windsorcli/controller/api/v1alpha1"
 )
@@ -31,7 +31,7 @@ func TestAnnounce(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			recorder := events.NewFakeRecorder(1)
+			recorder := record.NewFakeRecorder(1)
 			s := &Store{}
 			s.RecordEvents(recorder)
 
