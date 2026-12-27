@@ -46,12 +46,15 @@ linters:
             - "!**/internal/engine/memory/**"
             - "!**/internal/engine/local/**"
             - "!**/internal/engine/enginetest/**"
+            - "!**/internal/runner/runnertest/**"
           deny:
             - pkg: github.com/windsorcli/controller/internal/engine/memory
               desc: only a test may import this package
             - pkg: github.com/windsorcli/controller/internal/engine/local
               desc: only a test may import this package
             - pkg: github.com/windsorcli/controller/internal/engine/enginetest
+              desc: only a test may import this package
+            - pkg: github.com/windsorcli/controller/internal/runner/runnertest
               desc: only a test may import this package
 
 formatters:
