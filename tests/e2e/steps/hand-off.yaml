@@ -1,0 +1,61 @@
+# Pushes an artifact, then writes the handoff that uses its digest: a new
+# Secret, and the Context. Paths are relative to the folder of the test.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: hand-off
+spec:
+  bindings:
+    # The folder with the manifests, and its repository and tag.
+    - name: artifact
+      value: artifact
+    - name: repository
+      value: blueprint:v1
+    # The source in the Context that gets the digest.
+    - name: source
+      value: core
+    - name: context
+      value: context.yaml
+    - name: secrets
+      value: secrets.yaml
+  try:
+    - command:
+        env:
+          - name: ARTIFACT
+            value: ($artifact)
+          - name: REPOSITORY
+            value: ($repository)
+        entrypoint: flux
+        args:
+          - push
+          - artifact
+          - oci://$E2E_REGISTRY/$REPOSITORY
+          - --path=$ARTIFACT
+          - --source=e2e
+          - --revision=$REPOSITORY
+          - --reproducible
+          - --output=json
+        outputs:
+          - name: digest
+            value: (json_parse($stdout).digest)
+    - command:
+        env:
+          - name: CONTEXT
+            value: ($context)
+          - name: SECRETS
+            value: ($secrets)
+          - name: PIN
+            value: (join('=', [$source, $digest]))
+        entrypoint: handoff
+        args: [apply, --context, $CONTEXT, --secrets, $SECRETS, --digest, $PIN]
+  cleanup:
+    - delete:
+        ref:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Context
+    - delete:
+        ref:
+          apiVersion: v1
+          kind: Secret
+          labels:
+            windsorcli.dev/handoff: 'true'

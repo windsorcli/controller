@@ -1,0 +1,103 @@
+# The plan reads the script and the objects that it compares. Of the Secrets,
+# it reads only the sign-in of the registry and the ones that the input names.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: stub-plan
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: stub-apply
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stub-plan
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: stub-plan
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: stub-plan
+subjects:
+  - kind: ServiceAccount
+    name: stub-plan
+    namespace: system-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stub-plan
+rules:
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [registry]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stub-plan
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stub-plan
+subjects:
+  - kind: ServiceAccount
+    name: stub-plan
+    namespace: system-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stub-plan
+  namespace: default
+rules:
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [app-token]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stub-plan
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stub-plan
+subjects:
+  - kind: ServiceAccount
+    name: stub-plan
+    namespace: system-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stub-apply
+rules:
+  - apiGroups: ['']
+    resources: [configmaps, secrets]
+    verbs: [get, list, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: stub-apply
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: stub-apply
+subjects:
+  - kind: ServiceAccount
+    name: stub-apply
+    namespace: system-gitops
