@@ -3,11 +3,13 @@ package sender
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -16,8 +18,9 @@ import (
 // the HTTP status of each request, by the name of its token. A token with no
 // value sends a request with no Authorization header.
 //
-// The environment variables URL and METHOD have the endpoint. {run} and {step}
-// in the URL become the values of the flags.
+// The environment variables URL and METHOD have the endpoint, and CA_FILE has the
+// path of the certificate authority that signed its certificate. {run} and
+// {step} in the URL become the values of the flags.
 func Run(args []string, getenv func(string) string, stderr io.Writer) ([]byte, error) {
 	flags := flag.NewFlagSet("sender", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -40,11 +43,17 @@ func Run(args []string, getenv func(string) string, stderr io.Writer) ([]byte, e
 	}
 
 	url := strings.NewReplacer("{run}", *run, "{step}", *step).Replace(getenv("URL"))
+	authority, err := os.ReadFile(getenv("CA_FILE"))
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(authority) {
+		return nil, fmt.Errorf("the file %s has no certificate", getenv("CA_FILE"))
+	}
 	httpClient := &http.Client{
-		Timeout: 10 * time.Second,
-		// The test has no copy of the certificate authority. The tokens that the
-		// sender has are of use only in the test cluster.
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec // See the comment above.
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
 	}
 	statuses := map[string]int{}
 	for _, name := range names {

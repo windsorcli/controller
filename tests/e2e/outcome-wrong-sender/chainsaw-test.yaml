@@ -223,6 +223,14 @@ spec:
                           configMapKeyRef:
                             name: e2e-runner-endpoint
                             key: method
+                      - name: CA_FILE
+                        valueFrom:
+                          configMapKeyRef:
+                            name: e2e-runner-endpoint
+                            key: ca-file
+                    volumeMounts: ($pod.spec.containers[0].volumeMounts)
+                # The volumes of the plan have the certificate authority.
+                volumes: ($pod.spec.volumes)
         # The sender sends the good token last.
         - assert:
             timeout: 1m

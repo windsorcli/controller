@@ -1,5 +1,7 @@
 # Where a runner sends its outcome document. outcome-wrong-sender sends requests
-# to it. {run} is the name of the Run, and {step} is plan or apply.
+# to it. {run} is the name of the Run, and {step} is plan or apply. ca-file is
+# the path in the pod of a Job where the first container has the certificate
+# authority of the controller.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,3 +10,4 @@ metadata:
 data:
   method: POST
   url: https://windsor-controller.system-gitops.svc.cluster.local/runs/{run}/{step}/outcome
+  ca-file: /var/run/secrets/windsor-controller/ca.crt
