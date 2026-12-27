@@ -13,8 +13,9 @@ Install [aqua](https://aquaproj.github.io/), then:
 
 ```bash
 aqua i
-task          # build, lint, and test
-task images   # build the two container images
+task            # build, lint, and test
+task generate   # generate the CRDs after a change in api/
+task images     # build the two container images
 ```
 
 ## License

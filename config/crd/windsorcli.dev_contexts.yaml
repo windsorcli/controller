@@ -1,0 +1,750 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: contexts.windsorcli.dev
+spec:
+  group: windsorcli.dev
+  names:
+    kind: Context
+    listKind: ContextList
+    plural: contexts
+    singular: context
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - jsonPath: .status.blueprint
+      name: Blueprint
+      type: string
+    - jsonPath: .status.drift.count
+      name: Drift
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Context is the cluster layer of one Windsor context. windsor writes the spec,
+          and the controller applies it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ContextSpec is the input that windsor hands over.
+            properties:
+              blueprint:
+                description: Blueprint is the composed cluster layer.
+                properties:
+                  configMaps:
+                    additionalProperties:
+                      description: ConfigMap is the contents of a ConfigMap.
+                      properties:
+                        data:
+                          additionalProperties:
+                            type: string
+                          description: Data of the ConfigMap.
+                          type: object
+                      type: object
+                    description: |-
+                      ConfigMaps maps the name of a ConfigMap in the namespace of Flux to its
+                      contents. Each Kustomization reads its substitutions from them.
+                    type: object
+                  kustomize:
+                    description: |-
+                      Kustomize lists the Kustomizations. It has the CRD layers and the
+                      Kustomizations of each Flux system, which windsor compiles.
+                    items:
+                      description: |-
+                        Kustomization is the input for one Flux Kustomization. windsor sets the
+                        default of each absent field when it applies the blueprint.
+                      properties:
+                        components:
+                          description: Components of the Kustomization.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        configMaps:
+                          additionalProperties:
+                            description: |-
+                              NamespacedConfigMap is the contents of a ConfigMap and the namespaces that
+                              get it.
+                            properties:
+                              data:
+                                additionalProperties:
+                                  type: string
+                                description: Data of the ConfigMap.
+                                type: object
+                              namespaces:
+                                description: |-
+                                  Namespaces that get the ConfigMap. When there are none, it goes to the one
+                                  namespace that the Kustomization creates.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            type: object
+                          description: |-
+                            ConfigMaps maps the name of a ConfigMap to its contents and the
+                            namespaces that get it.
+                          type: object
+                        decryption:
+                          description: Decryption tells Flux how to decrypt files
+                            in the source.
+                          properties:
+                            provider:
+                              description: Provider of the decryption, such as "sops".
+                              minLength: 1
+                              type: string
+                            secretRef:
+                              description: SecretRef names the Secret with the key.
+                              properties:
+                                name:
+                                  description: Name of the Secret.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                          required:
+                          - provider
+                          type: object
+                        deleteTimeout:
+                          description: |-
+                            DeleteTimeout is the time that windsor waits when it deletes the
+                            Kustomization.
+                          maxLength: 32
+                          pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must be a duration such as 30m
+                            rule: duration(self) >= duration('0s')
+                        dependsOn:
+                          description: DependsOn names the Kustomizations that must
+                            be ready first.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        destroy:
+                          description: |-
+                            Destroy makes Flux wait for the deletes when the Kustomization is deleted.
+                            When it is false, Flux deletes only if prune is true, and does not wait.
+                          type: boolean
+                        force:
+                          description: |-
+                            Force makes Flux delete and create an object when a change touches an
+                            immutable field.
+                          type: boolean
+                        healthCheckExprs:
+                          description: HealthCheckExprs are health checks for custom
+                            resources.
+                          items:
+                            description: HealthCheckExpr finds the health of a custom
+                              resource with CEL expressions.
+                            properties:
+                              apiVersion:
+                                description: APIVersion of the custom resource.
+                                minLength: 1
+                                type: string
+                              current:
+                                description: Current is true when the object is ready.
+                                minLength: 1
+                                type: string
+                              failed:
+                                description: Failed is true when the object cannot
+                                  become ready.
+                                type: string
+                              inProgress:
+                                description: InProgress is true while the object is
+                                  not ready yet.
+                                type: string
+                              kind:
+                                description: Kind of the custom resource.
+                                minLength: 1
+                                type: string
+                            required:
+                            - apiVersion
+                            - current
+                            - kind
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        healthChecks:
+                          description: HealthChecks are objects that must be ready
+                            before the Kustomization is.
+                          items:
+                            description: HealthCheck names an object that must be
+                              ready.
+                            properties:
+                              apiVersion:
+                                description: APIVersion of the object.
+                                type: string
+                              kind:
+                                description: Kind of the object.
+                                minLength: 1
+                                type: string
+                              name:
+                                description: Name of the object.
+                                minLength: 1
+                                type: string
+                              namespace:
+                                description: Namespace of the object. The default
+                                  is the namespace of the Kustomization.
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        interval:
+                          description: Interval between two reconciliations.
+                          maxLength: 32
+                          pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must be a duration such as 10m
+                            rule: duration(self) >= duration('0s')
+                        name:
+                          description: Name of the Kustomization.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                        namespace:
+                          description: Namespace of the Flux Kustomization. The default
+                            is the namespace of Flux.
+                          maxLength: 63
+                          type: string
+                        patches:
+                          description: Patches that Flux applies to the objects.
+                          items:
+                            description: Patch changes objects of a Kustomization.
+                            properties:
+                              patch:
+                                description: Patch is a strategic merge patch or a
+                                  JSON patch, as YAML.
+                                minLength: 1
+                                type: string
+                              target:
+                                description: Target selects the objects. When it is
+                                  absent, the patch names its object.
+                                properties:
+                                  kind:
+                                    description: Kind of the objects.
+                                    type: string
+                                  name:
+                                    description: Name of the objects.
+                                    type: string
+                                  namespace:
+                                    description: Namespace of the objects.
+                                    type: string
+                                type: object
+                            required:
+                            - patch
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        path:
+                          description: Path in the source. The default is the name
+                            of the Kustomization.
+                          type: string
+                        prune:
+                          description: Prune makes Flux delete an object that leaves
+                            the source.
+                          type: boolean
+                        retryInterval:
+                          description: RetryInterval is the time between a failure
+                            and the next attempt.
+                          maxLength: 32
+                          pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must be a duration such as 2m
+                            rule: duration(self) >= duration('0s')
+                        source:
+                          description: Source is the name of an entry in sources.
+                          maxLength: 63
+                          type: string
+                        substitutions:
+                          additionalProperties:
+                            type: string
+                          description: Substitutions are the values that Flux puts
+                            into the objects.
+                          type: object
+                        targetNamespace:
+                          description: TargetNamespace replaces the namespace of each
+                            object in the Kustomization.
+                          maxLength: 63
+                          type: string
+                        timeout:
+                          description: Timeout of one reconciliation.
+                          maxLength: 32
+                          pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must be a duration such as 5m
+                            rule: duration(self) >= duration('0s')
+                        wait:
+                          description: Wait makes Flux wait until each object is ready.
+                          type: boolean
+                      required:
+                      - name
+                      - source
+                      type: object
+                    maxItems: 500
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  sources:
+                    description: |-
+                      Sources are the artifacts and repositories that the Kustomizations use,
+                      including the repository of the context itself.
+                    items:
+                      description: |-
+                        Source is an OCI artifact or a Git repository. A URL that starts with
+                        "oci://" is an OCI artifact.
+
+                        An OCI source needs a digest, so that a tag that moves does not change a run.
+                        Flux follows a Git source, and its commit can change after the handoff.
+                      properties:
+                        digest:
+                          description: Digest of the OCI artifact that windsor resolved
+                            for the tag in url.
+                          maxLength: 71
+                          pattern: ^sha256:[0-9a-f]{64}$
+                          type: string
+                        name:
+                          description: Name of the source, which is also the name
+                            of its Flux object.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                        pathPrefix:
+                          description: PathPrefix is a prefix for the paths in the
+                            source.
+                          type: string
+                        ref:
+                          description: Ref is the version of the source, when url
+                            does not have it.
+                          properties:
+                            branch:
+                              description: Branch to follow.
+                              type: string
+                            commit:
+                              description: Commit to use.
+                              type: string
+                            name:
+                              description: Name of the Git reference.
+                              type: string
+                            semver:
+                              description: SemVer is a range of versions.
+                              type: string
+                            tag:
+                              description: Tag to use.
+                              type: string
+                          type: object
+                        secretName:
+                          description: SecretName is the Secret that Flux uses to
+                            sign in to the source.
+                          maxLength: 253
+                          type: string
+                        url:
+                          description: URL of the source.
+                          maxLength: 2048
+                          pattern: ^\S+$
+                          type: string
+                      required:
+                      - name
+                      - url
+                      type: object
+                      x-kubernetes-validations:
+                      - message: an OCI source must have a digest
+                        rule: '!self.url.lowerAscii().startsWith(''oci://'') || has(self.digest)'
+                      - message: the digest in url must be equal to digest
+                        rule: '!has(self.digest) || !self.url.contains(''@sha256:'')
+                          || self.url.endsWith(''@'' + self.digest)'
+                      - message: url must not have credentials; name a Secret in secretName
+                        rule: '!self.url.matches(''(?i)^(https?|oci)://[^/]*@'') &&
+                          !self.url.matches(''(?i)^([a-z][a-z0-9+.-]*://)?[^/@:]*:[^/@]*@'')'
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
+                x-kubernetes-validations:
+                - message: each kustomize entry must name a source in sources
+                  rule: '!has(self.kustomize) || self.kustomize.all(k, has(self.sources)
+                    && self.sources.exists(s, s.name == k.source))'
+              drift:
+                default: {}
+                description: Drift sets how the controller looks for drift and what
+                  it does about it.
+                properties:
+                  action:
+                    default: Report
+                    description: Action is what the controller does when it finds
+                      drift.
+                    enum:
+                    - Report
+                    - Repair
+                    type: string
+                  interval:
+                    default: 1h
+                    description: Interval between two checks. The minimum is 10s.
+                    maxLength: 32
+                    pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration of at least 10s
+                      rule: duration(self) >= duration('10s')
+                  maxChanges:
+                    default: 10
+                    description: |-
+                      MaxChanges is the largest number of changes in a repair that runs. A
+                      repair with more changes is held.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  maxRepairs:
+                    default: 3
+                    description: |-
+                      MaxRepairs is the number of repairs of the same difference. When the
+                      difference returns after them, the controller stops the repair and
+                      reports RepairLoop.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
+              id:
+                description: |-
+                  ID of the Windsor context. It is the value of the label
+                  windsorcli.dev/context-id. It starts with a lowercase letter and has
+                  lowercase letters, digits, and single hyphens.
+                maxLength: 63
+                pattern: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$
+                type: string
+              origin:
+                description: Origin tells where the handoff came from.
+                properties:
+                  commit:
+                    description: |-
+                      Commit of the repository of the context. It is absent when the context
+                      does not come from a repository.
+                    type: string
+                  windsor:
+                    description: Windsor is the version of windsor that wrote the
+                      Context.
+                    minLength: 1
+                    type: string
+                required:
+                - windsor
+                type: object
+              prune:
+                default: false
+                description: |-
+                  Prune permits the delete of a Kustomization that is not in the blueprint.
+                  When it is false, the Kustomization stays and the status lists it as an
+                  orphan.
+                type: boolean
+              removals:
+                description: |-
+                  Removals are the deletes that windsor showed. A run that deletes another
+                  object is held.
+                items:
+                  description: |-
+                    ObjectReference names one object of any kind. It has no API version, because
+                    the version does not change which object it names.
+                  properties:
+                    group:
+                      description: |-
+                        Group is the API group of the object, without a version. When it is
+                        absent or empty, the object is in the core API group.
+                      maxLength: 253
+                      pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
+                      type: string
+                    kind:
+                      description: Kind of the object.
+                      maxLength: 63
+                      pattern: ^[A-Za-z][-A-Za-z0-9]*$
+                      type: string
+                    name:
+                      description: Name of the object. It is the exact name, and a
+                        "*" is refused.
+                      maxLength: 253
+                      pattern: ^[^*/%]+$
+                      type: string
+                    namespace:
+                      description: Namespace of the object. It is absent for a cluster-scoped
+                        object.
+                      maxLength: 63
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              secretRef:
+                description: |-
+                  SecretRef names the immutable Secret with the secret values of this
+                  handoff. It is absent when the blueprint has no secrets.
+                properties:
+                  name:
+                    description: Name of the Secret.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              suspend:
+                default: false
+                description: Suspend stops new runs, drift checks, and repair.
+                type: boolean
+            required:
+            - blueprint
+            - id
+            type: object
+          status:
+            description: ContextStatus is the state of a Context.
+            properties:
+              blueprint:
+                description: |-
+                  Blueprint is a short name for the blueprint in the spec, such as
+                  "core:v0.10.0".
+                type: string
+              conditions:
+                description: Conditions of the Context.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              currentRun:
+                description: CurrentRun is the name of the newest Run.
+                type: string
+              deletesNotChecked:
+                description: |-
+                  DeletesNotChecked names the Kustomizations in the newest plan whose
+                  deletes the plan does not know, because their source is a Git repository.
+                  They do not change the Ready condition.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+              drift:
+                description: |-
+                  Drift is the result of the last drift check that completed. A check that
+                  fails does not change it.
+                properties:
+                  checkedAt:
+                    description: CheckedAt is the time of the check.
+                    format: date-time
+                    type: string
+                  count:
+                    description: Count is the number of objects that differ.
+                    format: int32
+                    type: integer
+                  objects:
+                    description: |-
+                      Objects that differ. The controller can leave out names when there are
+                      many, so the list can be shorter than count.
+                    items:
+                      description: |-
+                        ObjectReference names one object of any kind. It has no API version, because
+                        the version does not change which object it names.
+                      properties:
+                        group:
+                          description: |-
+                            Group is the API group of the object, without a version. When it is
+                            absent or empty, the object is in the core API group.
+                          maxLength: 253
+                          pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
+                          type: string
+                        kind:
+                          description: Kind of the object.
+                          maxLength: 63
+                          pattern: ^[A-Za-z][-A-Za-z0-9]*$
+                          type: string
+                        name:
+                          description: Name of the object. It is the exact name, and
+                            a "*" is refused.
+                          maxLength: 253
+                          pattern: ^[^*/%]+$
+                          type: string
+                        namespace:
+                          description: Namespace of the object. It is absent for a
+                            cluster-scoped object.
+                          maxLength: 63
+                          pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - count
+                type: object
+              lastApplied:
+                description: LastApplied is the last Run that applied.
+                properties:
+                  run:
+                    description: Run is the name of the Run.
+                    type: string
+                  sources:
+                    description: Sources that the Run applied.
+                    items:
+                      description: AppliedSource is a source that a Run applied.
+                      properties:
+                        digest:
+                          description: Digest of an OCI source.
+                          maxLength: 71
+                          pattern: ^sha256:[0-9a-f]{64}$
+                          type: string
+                        name:
+                          description: Name of the source.
+                          type: string
+                        ref:
+                          description: Ref is the branch, tag, version range, or commit
+                            of a Git source.
+                          type: string
+                        url:
+                          description: URL of the source.
+                          type: string
+                      required:
+                      - name
+                      - url
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  time:
+                    description: Time when the Run finished.
+                    format: date-time
+                    type: string
+                required:
+                - run
+                type: object
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the generation of the spec that the controller read
+                  last.
+                format: int64
+                type: integer
+              orphans:
+                description: |-
+                  Orphans are the Kustomizations that are in the cluster and not in the
+                  blueprint, and that stay because prune is false.
+                items:
+                  description: ObjectName is the name of an object of a known kind.
+                  properties:
+                    name:
+                      description: Name of the object.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: Namespace of the object.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

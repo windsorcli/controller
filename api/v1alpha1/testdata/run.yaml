@@ -1,0 +1,89 @@
+apiVersion: windsorcli.dev/v1alpha1
+kind: Run
+metadata:
+  name: prod-7k2fd
+spec:
+  contextRef:
+    name: prod
+    uid: 0b7c7f3e-3f0c-4b53-8a0f-3f6f1d0f7a01
+    generation: 8
+  trigger: Handoff
+  retryOf: prod-x9m4c
+  input:
+    id: prod8k2
+    blueprint:
+      sources:
+        - name: core
+          url: oci://ghcr.io/example/core:v0.10.0
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      kustomize:
+        - name: ingress
+          source: core
+    secretRef:
+      name: prod-secrets-7
+      uid: 0b7c7f3e-3f0c-4b53-8a0f-3f6f1d0f7a02
+    prune: false
+    removals:
+      - kind: Namespace
+        name: old
+    previousSecrets:
+      - namespace: ingress
+        name: ingress-token
+    origin:
+      windsor: v0.12.0
+status:
+  phase: Held
+  conditions:
+    - type: Ready
+      status: "False"
+      reason: Held
+      message: The plan has a delete that windsor did not show.
+      lastTransitionTime: "2026-01-02T03:04:05Z"
+  secrets:
+    - namespace: ingress
+      name: ingress-token
+  planDigest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  planRef:
+    name: prod-7k2fd-plan
+  changes:
+    create: 1
+    change: 2
+    delete: 3
+    unknown: 0
+  holds:
+    - reason: DeleteNotShown
+      message: The handoff did not show this delete.
+      object:
+        kind: Namespace
+        name: web
+      cascades: true
+      recreate: true
+  approval:
+    name: prod-7k2fd-abcde
+    approvedBy: jane
+  plan:
+    name: prod-7k2fd-plan
+    uid: 0b7c7f3e-3f0c-4b53-8a0f-3f6f1d0f7a03
+    inputGivenAt: "2026-01-02T03:04:05Z"
+    outcome:
+      digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      result: Succeeded
+      windsorVersion: v0.12.0
+      clusterChanged: false
+      startedAt: "2026-01-02T03:04:05Z"
+      finishedAt: "2026-01-02T03:05:05Z"
+  apply:
+    name: prod-7k2fd-apply
+    outcome:
+      digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      result: Failed
+      error:
+        class: WriteRefused
+        message: The API server refused the object.
+        retryable: true
+        object:
+          kind: ConfigMap
+          namespace: web
+          name: settings
+  startedAt: "2026-01-02T03:04:05Z"
+  finishedAt: "2026-01-02T03:06:05Z"

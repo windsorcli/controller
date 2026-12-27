@@ -1,0 +1,91 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: approvals.windsorcli.dev
+spec:
+  group: windsorcli.dev
+  names:
+    kind: Approval
+    listKind: ApprovalList
+    plural: approvals
+    singular: approval
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.runRef.name
+      name: Run
+      type: string
+    - jsonPath: .spec.approvedBy
+      name: Approved By
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Approval permits a held Run to continue with the plan that a
+          user saw.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ApprovalSpec releases one held Run. It cannot change, so that it stays the
+              decision of the user who made it.
+            properties:
+              approvedBy:
+                description: ApprovedBy is the user who approves the plan.
+                maxLength: 1024
+                minLength: 1
+                type: string
+              planDigest:
+                description: |-
+                  PlanDigest is the full digest of the plan that the user saw. The Run
+                  continues only when its plan has the same digest.
+                maxLength: 71
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              runRef:
+                description: RunRef names the Run.
+                properties:
+                  name:
+                    description: Name of the Run.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - approvedBy
+            - planDigest
+            - runRef
+            type: object
+            x-kubernetes-validations:
+            - message: an Approval cannot change; create another one
+              rule: self == oldSelf
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

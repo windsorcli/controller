@@ -1,5 +1,9 @@
 version: '3'
 
+vars:
+  # The Kubernetes version of the API server that the tests start.
+  ENVTEST_K8S_VERSION: 1.37.0 # renovate: depName=kubernetes-sigs/controller-tools
+
 tasks:
   default:
     desc: Build, lint, and test
@@ -7,6 +11,7 @@ tasks:
       - task: build
       - task: lint
       - task: lint:imports
+      - task: lint:generated
       - task: test
 
   build:
@@ -14,10 +19,19 @@ tasks:
     cmds:
       - go build -o bin/ ./cmd/...
 
-  test:
-    desc: Run the unit tests
+  generate:
+    desc: Generate the CRDs and the deepcopy methods from the API types
     cmds:
-      - go test -race ./...
+      - rm -f config/crd/windsorcli.dev_*.yaml
+      - controller-gen object crd paths=./api/... output:crd:dir=config/crd
+
+  test:
+    desc: Run the unit tests, some of them against a local Kubernetes API server
+    cmds:
+      - |
+        KUBEBUILDER_ASSETS="$(setup-envtest use {{.ENVTEST_K8S_VERSION}} -p path)" || exit 1
+        export KUBEBUILDER_ASSETS
+        go test -race ./...
 
   fmt:
     desc: Format the Go sources
@@ -44,6 +58,21 @@ tasks:
         for pkg in engine runner; do
           echo "$out" | grep -q "internal/$pkg/importprobe.go.*(depguard)" || { echo "Lint accepts a Kubernetes import in internal/$pkg. Fix the depguard rule in .golangci.yaml."; exit 1; }
         done
+
+  lint:generated:
+    desc: Check that the generated files match the API types
+    vars:
+      OUT:
+        sh: mktemp -d
+    cmds:
+      - defer: rm -rf {{.OUT}}
+      - mkdir {{.OUT}}/crd {{.OUT}}/object
+      - controller-gen object crd paths=./api/... output:crd:dir={{.OUT}}/crd output:object:dir={{.OUT}}/object
+      - |
+        if ! { diff -r config/crd {{.OUT}}/crd && diff api/v1alpha1/zz_generated.deepcopy.go {{.OUT}}/object/zz_generated.deepcopy.go; }; then
+          echo "The generated files are out of date. Run 'task generate' and commit the result."
+          exit 1
+        fi
 
   images:
     desc: Build the controller and runner images for this host
