@@ -112,6 +112,19 @@ func TestPlanCanReadRegistrySecrets(t *testing.T) {
 
 	start("prod-5", engine.CommandPlan)
 	wantRight(t, namespace, "windsor-plan-registry", account)
+
+	for name, label := range map[string]string{"handoff": "true", "registry": "false"} {
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: name, Labels: map[string]string{"windsorcli.dev/handoff": label},
+		}}
+		if err := k8s.Create(t.Context(), secret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start("prod-6", engine.CommandPlan, "windsor-controller-tls", "registry", "handoff")
+	wantRight(t, namespace, "windsor-plan-registry", account, "registry")
+	start("prod-7", engine.CommandPlan, "windsor-controller-tls", "handoff")
+	wantRight(t, namespace, "windsor-plan-registry", account)
 }
 
 // TestPlanSecrets is not parallel, because each apply Job writes these rights in

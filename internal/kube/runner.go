@@ -105,7 +105,8 @@ func NewRunner(c client.Client, namespace string, o JobOptions) *Runner {
 
 // Start implements [engine.Runner]. The run of the command MUST exist. Before a
 // plan it lets the Job read the Secrets of the sources in the blueprint, because
-// windsor signs in to a registry with them.
+// windsor signs in to a registry with them. The Job gets no right to a Secret of
+// the controller or a Secret that windsor hands off.
 func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 	var run v1alpha1.Run
 	if err := r.client.Get(ctx, r.key(c.Run), &run); err != nil {
@@ -113,7 +114,10 @@ func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 	}
 	if c.Kind == engine.CommandPlan {
 		account := engine.ObjectName{Namespace: r.namespace, Name: r.options.PlanServiceAccount}
-		names := registrySecrets(&run.Spec.Input.Blueprint)
+		names, err := r.withoutReserved(ctx, registrySecrets(&run.Spec.Input.Blueprint))
+		if err != nil {
+			return "", err
+		}
 		if err := permit(ctx, r.client, r.key(registryRole), names, account); err != nil {
 			return "", err
 		}
@@ -133,6 +137,26 @@ func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 		return "", err
 	}
 	return string(job.UID), nil
+}
+
+// withoutReserved returns the names without the Secrets that only the controller
+// can read. A name that has no Secret stays.
+func (r *Runner) withoutReserved(ctx context.Context, names []string) ([]string, error) {
+	var allowed []string
+	for _, name := range names {
+		if name == tlsSecretName {
+			continue
+		}
+		var secret metav1.PartialObjectMetadata
+		secret.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+		if err := client.IgnoreNotFound(r.client.Get(ctx, r.key(name), &secret)); err != nil {
+			return nil, storeError(err, "read the Secret %s", name)
+		}
+		if secret.Labels[handoffLabel] != "true" {
+			allowed = append(allowed, name)
+		}
+	}
+	return allowed, nil
 }
 
 // Status implements [engine.Runner]. It finds a pod whose Job is gone, because
