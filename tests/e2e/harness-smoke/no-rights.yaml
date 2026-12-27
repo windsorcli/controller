@@ -1,0 +1,6 @@
+# A ServiceAccount with no bindings has only the default rights.
+namespaces:
+  system-gitops: []
+  apps: []
+  default: []
+  kube-system: []

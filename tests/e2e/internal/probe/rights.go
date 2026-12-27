@@ -89,6 +89,22 @@ func compareRights(namespace string, got, required, permitted rightSet) []string
 	return problems
 }
 
+// defaultRights returns the rights that the API server gives to every
+// ServiceAccount. The list is fixed, because a right that something else grants
+// to all ServiceAccounts is a right that is not in the table.
+func defaultRights() rightSet {
+	rights := rightSet{}
+	rights.add([]string{"authorization.k8s.io"}, []string{"selfsubjectaccessreviews", "selfsubjectrulesreviews"}, nil, []string{"create"})
+	rights.add([]string{"authentication.k8s.io"}, []string{"selfsubjectreviews"}, nil, []string{"create"})
+	rights.add([]string{"certificates.k8s.io"}, []string{"clustertrustbundles"}, nil, []string{"get", "list", "watch"})
+	rights.add([]string{""}, []string{
+		"/.well-known/openid-configuration", "/.well-known/openid-configuration/", "/openid/v1/jwks", "/openid/v1/jwks/",
+		"/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*",
+		"/healthz", "/livez", "/readyz", "/version", "/version/",
+	}, nil, []string{"get"})
+	return rights
+}
+
 func (p *prober) rights(ctx context.Context, user, path string) error {
 	data, err := os.ReadFile(path) //nolint:gosec // The path is an argument of the command.
 	if err != nil {
@@ -102,19 +118,14 @@ func (p *prober) rights(ctx context.Context, user, path string) error {
 		return fmt.Errorf("%s has no namespaces", path)
 	}
 
+	defaults := defaultRights()
 	var problems []string
 	for _, namespace := range slices.Sorted(maps.Keys(want.Namespaces)) {
 		got, err := p.rightsOf(ctx, user, namespace)
 		if err != nil {
 			return err
 		}
-		// Every ServiceAccount has these, for example the right to read the
-		// version of the API server.
-		common, err := p.rightsOf(ctx, "system:serviceaccount:default:no-rights", namespace)
-		if err != nil {
-			return err
-		}
-		maps.DeleteFunc(got, func(right string, _ bool) bool { return common[right] })
+		maps.DeleteFunc(got, func(right string, _ bool) bool { return defaults[right] })
 		required, permitted := tableRights(slices.Concat(want.Cluster, want.Namespaces[namespace]))
 		problems = append(problems, compareRights(namespace, got, required, permitted)...)
 	}

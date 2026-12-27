@@ -30,6 +30,14 @@ spec:
               ($error != null): true
               (contains($stderr, 'UNAUTHORIZED') || contains($stderr, '401 Unauthorized')): true
 
+    # job-rights ignores the rights that the API server gives to every
+    # ServiceAccount. This step fails when a new version of Kubernetes changes them.
+    - name: check the default rights of a ServiceAccount
+      try:
+        - command:
+            entrypoint: probe
+            args: [rights, --as, 'system:serviceaccount:default:no-rights', --expect, no-rights.yaml]
+
     - name: pull with Flux
       try:
         - apply:
