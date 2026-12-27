@@ -165,17 +165,17 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 	if c.Spec.Suspend {
 		return e.endRuns(ctx, runs)
 	}
-	if waitsForHandoff(c) {
-		if result, rests, err := e.awaitHandoff(ctx, c); rests || err != nil {
-			return result, err
-		}
-		return nil, e.observe(ctx, c, current, runs)
-	}
 	if current == nil && c.Status.CurrentRun != "" {
 		// Somebody deleted the current run. Its apply can still change the cluster.
 		if result, err := e.watchMissing(ctx, c.Status.CurrentRun); result != nil || err != nil {
 			return result, err
 		}
+	}
+	if waitsForHandoff(c) {
+		if result, rests, err := e.awaitHandoff(ctx, c); rests || err != nil {
+			return result, err
+		}
+		return nil, e.observe(ctx, c, current, runs)
 	}
 	if c.Generation != c.Status.ObservedGeneration || c.Status.CurrentRun == "" {
 		return nil, e.observe(ctx, c, current, runs)
@@ -237,7 +237,7 @@ func (e *Engine) current(ctx context.Context, c Context, runs []Run) (*Run, erro
 // one.
 func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Run) error {
 	handoff := waitsForHandoff(c)
-	if !handoff && current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.sameAs(c.Spec) {
+	if !handoff && current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.SameAs(c.Spec) {
 		c.Status.ObservedGeneration = c.Generation
 		return e.saveContext(ctx, c)
 	}
@@ -472,7 +472,7 @@ func (e *Engine) recordApplied(ctx context.Context, c Context, r Run) error {
 		c.Status.Orphans = plan.Orphans
 	}
 	c.Status.LastApplied = applied
-	if c.Status.Condition(ConditionSuspended).Reason == ReasonAwaitingApply && r.Spec.Input.sameAs(c.Spec) {
+	if c.Status.Condition(ConditionSuspended).Reason == ReasonAwaitingApply && r.Spec.Input.SameAs(c.Spec) {
 		c.Status.Conditions = slices.DeleteFunc(slices.Clone(c.Status.Conditions), func(old Condition) bool {
 			return old.Type == ConditionSuspended
 		})

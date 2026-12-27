@@ -157,4 +157,25 @@ func TestSuspend(t *testing.T) {
 		w.settle()
 		w.wantRuns(1)
 	})
+
+	t.Run("the apply of a deleted run ends before the next handoff starts", func(t *testing.T) {
+		w := newWorld(t)
+		w.write(inputSpec("v1"))
+		w.next()
+		apply := w.reconcile().Command
+		name := w.current().Name
+		w.write(suspended(inputSpec("v1")))
+		w.reconcile()
+		if err := w.store.DeleteRun(w.ctx, name); err != nil {
+			t.Fatal(err)
+		}
+		w.write(inputSpec("v2"))
+		if got := w.reconcile().Command; got != apply {
+			t.Fatalf("the engine waits for %q, want the apply %q", got, apply)
+		}
+		w.wantRuns(0)
+		w.finish(apply)
+		w.settle()
+		w.wantApplied(inputSpec("v2"))
+	})
 }

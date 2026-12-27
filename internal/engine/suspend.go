@@ -45,7 +45,7 @@ func waitsForHandoff(c Context) bool {
 }
 
 // inputMessage names the input of the spec by a digest of the fields that
-// [RunInput.sameAs] compares.
+// [RunInput.SameAs] compares.
 func inputMessage(s ContextSpec) (string, error) {
 	data, err := json.Marshal([]any{s.ID, s.Blueprint, s.Secret, s.Prune, s.Removals, s.Origin})
 	if err != nil {
