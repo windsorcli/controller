@@ -51,10 +51,12 @@ spec:
               metadata:
                 name: ($run.metadata.name)
               status:
+                # The plan Job may read the Secret only after the first apply.
                 changes:
-                  create: 2
+                  create: 1
                   change: 0
                   delete: 0
+                  unknown: 1
                 plan:
                   (name != null): true
                   outcome:
