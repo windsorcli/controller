@@ -212,8 +212,38 @@ func (d document) goodProblem(r Run, kind CommandKind) string {
 		return "the outcome has no sources, changes, kustomizations, or orphans"
 	case kind == CommandApply && d.PlanDigest != r.Status.PlanDigest:
 		return "the apply reports another planDigest than the plan of the run"
+	case kind == CommandPlan:
+		return d.listProblem()
 	}
 	return ""
+}
+
+// listProblem returns why a context cannot store the sources or the orphans of
+// a plan, or an empty text. The API refuses such an entry, and the context could
+// never store what the run applied. An apply needs no check, because the
+// context gets both lists from the plan.
+func (d document) listProblem() string {
+	names := make(map[string]bool, len(d.Sources))
+	for _, s := range d.Sources {
+		switch {
+		case s.Name == "" || s.URL == "":
+			return "the outcome has a source with no name or no URL"
+		case names[s.Name]:
+			return "the outcome has two sources with the same name"
+		case s.Digest != "" && !digestPattern.MatchString(s.Digest):
+			return "the outcome has a source with a digest that is not valid"
+		}
+		names[s.Name] = true
+	}
+	if !slices.ContainsFunc(d.Orphans, ObjectName.invalid) {
+		return ""
+	}
+	return "the outcome has an orphan with a name or a namespace that is not valid"
+}
+
+// invalid is true when the API refuses the name because of its length.
+func (n ObjectName) invalid() bool {
+	return n.Namespace == "" || len(n.Namespace) > 63 || n.Name == "" || len(n.Name) > 253
 }
 
 // readPlan reads a plan document that the store returned.
@@ -305,6 +335,9 @@ func secretNames(values Values) ([]ObjectName, error) {
 		for _, namespace := range s.Namespaces {
 			names = append(names, ObjectName{Namespace: namespace, Name: s.Name})
 		}
+	}
+	if slices.ContainsFunc(names, ObjectName.invalid) {
+		return nil, errors.New("the secrets.json of the handoff Secret has a name or a namespace that is not valid")
 	}
 	return sortedNames(names), nil
 }

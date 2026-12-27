@@ -265,6 +265,100 @@ func TestUnusableOutcome(t *testing.T) {
 	}
 }
 
+// TestPlanLists has the sources and orphans that the API refuses in the status
+// of a context, and those at its limits.
+func TestPlanLists(t *testing.T) {
+	source := func(name, url, digest string) any {
+		return map[string]any{"name": name, "url": url, "digest": digest}
+	}
+	orphan := func(namespace, name string) any {
+		return map[string]any{"namespace": namespace, "name": name}
+	}
+	good := digest("core")
+	for _, test := range []struct {
+		name  string
+		field string
+		value []any
+		valid bool
+	}{
+		{"a source with no name", "sources", []any{source("", "oci://core", good)}, false},
+		{"a source with no URL", "sources", []any{source("core", "", good)}, false},
+		{"a source with another digest", "sources", []any{source("core", "oci://core", "sha256:1")}, false},
+		{"two sources with one name", "sources", []any{source("core", "oci://a", good), source("core", "oci://b", good)}, false},
+		{"a source with no digest", "sources", []any{source("core", "https://example.com/core", "")}, true},
+		{"an orphan with no namespace", "orphans", []any{orphan("", "old")}, false},
+		{"an orphan with no name", "orphans", []any{orphan("system-dns", "")}, false},
+		{"an orphan with a long namespace", "orphans", []any{orphan(strings.Repeat("n", 64), "old")}, false},
+		{"an orphan with a long name", "orphans", []any{orphan("system-dns", strings.Repeat("n", 254))}, false},
+		{"an orphan at the limits", "orphans", []any{orphan(strings.Repeat("n", 63), strings.Repeat("n", 253))}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.windsor.act = editDocument(engine.CommandPlan, func(d map[string]any) { d[test.field] = test.value })
+			w.write(inputSpec("v1"))
+			w.settle()
+			r := w.current()
+			if test.valid {
+				w.wantPhase(r.Name, engine.PhaseApplied, engine.ReasonApplied)
+				return
+			}
+			w.wantPhase(r.Name, engine.PhaseFailed, engine.ReasonPlanFailed)
+			if failure := r.Status.Plan.Outcome.Error; failure == nil || failure.Class != engine.ClassOutcomeInvalid {
+				t.Errorf("the error is %+v", failure)
+			}
+			if len(w.windsor.applied()) != 0 {
+				t.Error("windsor applied the plan")
+			}
+		})
+	}
+}
+
+// TestApplyLists has an apply that changed the cluster and reports a list that
+// no context can store. The run is Applied, with the lists of its plan.
+func TestApplyLists(t *testing.T) {
+	w := newWorld(t)
+	w.windsor.act = editDocument(engine.CommandApply, func(d map[string]any) {
+		d["orphans"] = []any{map[string]any{"namespace": "", "name": "old"}}
+	})
+	w.write(inputSpec("v1"))
+	w.settle()
+	w.wantPhase(w.current().Name, engine.PhaseApplied, engine.ReasonApplied)
+	want := []engine.ObjectName{{Namespace: "system-dns", Name: "old"}}
+	if got := w.context().Status.Orphans; !slices.Equal(got, want) {
+		t.Errorf("the orphans are %v, want %v", got, want)
+	}
+}
+
+// TestUnusableSecret has handoff Secrets with names that no run can store. A
+// newer input with a good Secret applies.
+func TestUnusableSecret(t *testing.T) {
+	for name, secrets := range map[string]string{
+		"no name":          `[{"name":"","namespaces":["system-dns"]}]`,
+		"no namespace":     `[{"name":"db","namespaces":[""]}]`,
+		"a long name":      `[{"name":"` + strings.Repeat("n", 254) + `","namespaces":["system-dns"]}]`,
+		"a long namespace": `[{"name":"db","namespaces":["` + strings.Repeat("n", 64) + `"]}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.must(w.store.DeleteSecret(w.ctx, secretName))
+			w.must(w.store.CreateSecret(w.ctx, secretName, engine.Values(`{"schemaVersion":1,"secrets":`+secrets+`}`)))
+			w.write(inputSpec("v1"))
+			w.settle()
+			first := w.current().Name
+			w.wantPhase(first, engine.PhaseFailed, engine.ReasonPlanFailed)
+			if started := w.windsor.startedCommands(); len(started) != 0 {
+				t.Errorf("the engine started %v", started)
+			}
+
+			w.must(w.store.DeleteSecret(w.ctx, secretName))
+			w.must(w.store.CreateSecret(w.ctx, secretName, handoffValues("db")))
+			w.write(inputSpec("v2"))
+			w.settle()
+			w.wantPhase(w.current().Name, engine.PhaseApplied, engine.ReasonApplied)
+		})
+	}
+}
+
 func TestMissingOutcome(t *testing.T) {
 	eachKind(t, func(w *world, kind engine.CommandKind) {
 		w.windsor.act = func(c engine.Command, input engine.Input) engine.Report {
