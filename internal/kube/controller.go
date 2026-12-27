@@ -103,7 +103,9 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 		return fmt.Errorf("start the manager: %w", err)
 	}
 
-	host := fmt.Sprintf("%s.%s.svc.cluster.local", o.Service, o.Namespace)
+	// The name has no cluster domain, because a cluster can have another one than
+	// cluster.local. The DNS search list of a pod adds it.
+	host := fmt.Sprintf("%s.%s.svc", o.Service, o.Namespace)
 	o.Job.Endpoint, o.Job.CAConfigMap = "https://"+host, caConfigMap
 	e := engine.New(engine.Options{
 		Store:           NewStore(direct, o.Namespace),

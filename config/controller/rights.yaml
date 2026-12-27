@@ -99,8 +99,11 @@ subjects:
     name: windsor-plan
     namespace: system-gitops
 ---
-# The API server answers a patch with the complete object, so the right to patch
-# a Secret is also a way to read a Secret whose name is known.
+# A blueprint can write a Secret in any namespace, so whoever controls the apply
+# Job controls the cluster. The API server answers a patch with the complete
+# object, so the Job can read each Secret whose name it knows, also
+# windsor-controller-tls. It can also create a token Secret for any
+# ServiceAccount.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

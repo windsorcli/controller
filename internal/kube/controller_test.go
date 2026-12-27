@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +61,8 @@ func TestControllerStartsPlanJob(t *testing.T) {
 		}
 		return len(jobs.Items) > 0
 	})
-	want := "--controller=https://windsor-controller." + c.namespace + ".svc.cluster.local"
-	if args := strings.Join(jobs.Items[0].Spec.Template.Spec.Containers[0].Args, " "); !strings.Contains(args, want) {
+	want := "--controller=https://windsor-controller." + c.namespace + ".svc"
+	if args := jobs.Items[0].Spec.Template.Spec.Containers[0].Args; !slices.Contains(args, want) {
 		t.Errorf("the arguments of the Job are %s, want %s", args, want)
 	}
 

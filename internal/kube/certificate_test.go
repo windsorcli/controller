@@ -18,7 +18,7 @@ import (
 	"github.com/windsorcli/controller/internal/kube"
 )
 
-const endpointHost = "windsor-controller.test.svc.cluster.local"
+const endpointHost = "windsor-controller.test.svc"
 
 type certificateFixture struct {
 	*testing.T
