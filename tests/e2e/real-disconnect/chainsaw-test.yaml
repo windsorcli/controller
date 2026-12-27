@@ -1,0 +1,83 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: real-disconnect
+spec:
+  description: >-
+    The run finishes after the windsor process is killed, and the next windsor
+    apply shows it.
+  clusters:
+    real:
+      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+  steps:
+    - name: bootstrap a context with the released windsor
+      use:
+        template: ../steps/real-context.yaml
+    - name: kill windsor during a run
+      cluster: real
+      try:
+        - command:
+            entrypoint: real
+            args: [change]
+            timeout: 1m
+        - command:
+            entrypoint: real
+            args: [windsor, --kill-at-run, --, apply]
+            timeout: 30m
+            outputs:
+              - name: run
+                value: (trim_space($stdout))
+        - assert:
+            timeout: 20m
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              metadata:
+                name: ($run)
+              status:
+                (contains(['Held', 'Applied', 'Failed', 'Superseded'], phase)): true
+        - assert:
+            timeout: 5s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              metadata:
+                name: ($run)
+              spec:
+                trigger: Handoff
+              status:
+                phase: Applied
+                apply:
+                  outcome:
+                    clusterChanged: true
+        - assert:
+            timeout: 15m
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: e2e
+              status:
+                (conditions[?type == 'Ready'] | [0].status): 'True'
+                lastApplied:
+                  run: ($run)
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: runs
+                value: (sort(json_parse($stdout).items[?spec.trigger == 'Handoff'].metadata.name))
+        - command:
+            entrypoint: real
+            args: [windsor, --, apply]
+            timeout: 30m
+            check:
+              ($error == null): true
+              (contains($stdout, $run)): true
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (sort(json_parse($stdout).items[?spec.trigger == 'Handoff'].metadata.name)): ($runs)

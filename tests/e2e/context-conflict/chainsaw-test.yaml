@@ -1,0 +1,82 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: context-conflict
+spec:
+  description: >-
+    The newer of two Contexts gets the condition Conflict and does not run. The
+    older one stays ready.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first Context to be applied
+      use:
+        template: ../steps/wait-run.yaml
+    - name: hand off a second Context
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                metadata: {name: other}
+                spec: {id: other1}
+    - name: wait for the second Context to be not ready
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: context
+              value: other
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Conflict
+    - name: check that only the first Context runs
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: other
+              status:
+                (conditions[?type == 'Conflict'] | [0]):
+                  status: 'True'
+        - sleep:
+            duration: 5s
+        - error:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: other
+        - error:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                (length((conditions || `[]`)[?type == 'Conflict' && status == 'True']) > `0`): true
+    - name: check that the first Context is ready
+      use:
+        template: ../steps/wait-ready.yaml

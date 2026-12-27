@@ -1,0 +1,101 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: handoff-secret-replaced
+spec:
+  description: >-
+    A run fails with an error when someone deletes the handoff Secret during
+    the plan and creates it again with the same name. The controller applies
+    nothing and does not report drift.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  wait: 20s
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: replace the Secret during the plan
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                phase: Planning
+                plan:
+                  (inputGivenAt != null): true
+        - command:
+            entrypoint: kubectl
+            args: [get, secret, smoke-secrets-1, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: data
+                value: (json_parse($stdout).data)
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: Secret
+              name: smoke-secrets-1
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-1
+                labels:
+                  windsorcli.dev/handoff: 'true'
+              immutable: true
+              data: ($data)
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Failed
+    - name: wait for the Context to show the error
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: status
+              value: 'False'
+    - name: check that nothing changed
+      try:
+        - sleep:
+            duration: 5s
+        # An apply Job may exist, but it must not get its input.
+        - error:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                (apply.inputGivenAt != null): true
+        - error:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+    - name: check that there is no drift
+      use:
+        template: ../steps/no-drift.yaml

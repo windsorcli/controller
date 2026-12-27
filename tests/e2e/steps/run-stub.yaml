@@ -170,7 +170,7 @@ spec:
         check:
           ($error == null): true
           # A command that succeeds leaves a document.
-          ($exitCode != `0` || starts_with($stdout, '{')): true
+          (to_string($exitCode) != '0' || starts_with($stdout, '{')): true
         outputs:
           - name: outcome
             value: ($stdout)

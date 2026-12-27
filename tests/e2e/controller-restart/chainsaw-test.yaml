@@ -1,0 +1,81 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: controller-restart
+spec:
+  description: >-
+    A run ends with one plan Job and one apply Job when the controller restarts
+    during each of them.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  wait: 10s
+                apply:
+                  waitAfterWrite: 20s
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: restart the controller during the plan
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                phase: Planning
+                plan:
+                  (inputGivenAt != null): true
+        - command: &restart
+            entrypoint: kubectl
+            args: [delete, pod, --namespace=$NAMESPACE, --selector=e2e.windsorcli.dev/controller=true, --wait=false]
+            check:
+              ($error == null): true
+              (contains($stdout, 'deleted')): true
+    - name: restart the controller during the apply
+      try:
+        - assert:
+            resource: &settings
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        - command: *restart
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check that there is one Job for each command
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 1
+        - command:
+            entrypoint: kubectl
+            args: [get, jobs, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 2

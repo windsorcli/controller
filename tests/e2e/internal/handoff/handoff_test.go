@@ -227,6 +227,17 @@ func TestApplyTwice(t *testing.T) {
 	}
 }
 
+func TestPatch(t *testing.T) {
+	path := contextFile(t, "patched", "x")
+	var got v1alpha1.Context
+	if err := readContext(path, `{"metadata": {"name": "other"}, "spec": {"origin": null, "drift": {"action": "Repair"}}}`, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "other" || got.Namespace != "patched" || got.Spec.Drift.Action != "Repair" || got.Spec.ID == "" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestApplyWithoutSecrets(t *testing.T) {
 	ns := newNamespace(t)
 	path := contextFile(t, ns, "one.example")
@@ -308,6 +319,8 @@ func TestErrors(t *testing.T) {
 		{"unknown field", []string{"apply", "--context", file(t, "nope: 1")}, 1, "nope"},
 		{"other kind", []string{"apply", "--context", file(t, "kind: Run")}, 1, "is not a Context"},
 		{"secretRef in the file", []string{"apply", "--context", withRef}, 1, "spec.secretRef"},
+		{"bad patch", []string{"apply", "--context", path, "--patch", "x"}, 1, "--patch"},
+		{"unknown field in the patch", []string{"apply", "--context", path, "--patch", `{"spec": {"nope": 1}}`}, 1, "nope"},
 		{"unknown source", []string{"apply", "--context", path, "--digest", "nope=x"}, 1, "a source that the blueprint does not have"},
 		{"refused by the CRD", []string{"apply", "--context", path, "--digest", "core=x"}, 1, "spec.blueprint.sources[0].digest"},
 		{"no such Context", []string{"input", "--namespace", ns, "--name", "nope"}, 1, "not found"},

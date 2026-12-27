@@ -1,0 +1,111 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: job-lost
+spec:
+  description: >-
+    When someone deletes the apply Job, the controller does not start it again.
+    It makes a new Run, which plans again.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                apply:
+                  waitAfterWrite: 5m
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: wait for the first write of the apply
+      try:
+        - assert:
+            resource: &settings
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+    - name: let the next apply end
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+
+    - name: delete the apply Job
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 1
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[0])
+        - command:
+            env: &job
+              - name: JOB
+                value: ($run.status.apply.name)
+            entrypoint: kubectl
+            args: [delete, job, $JOB, --namespace=$NAMESPACE, --cascade=orphan]
+        # The runner gets no time to send an outcome.
+        - command:
+            env: *job
+            entrypoint: kubectl
+            args: [delete, pod, --namespace=$NAMESPACE, --selector=batch.kubernetes.io/job-name=$JOB, --grace-period=0, --force]
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+                trigger: Handoff
+                retryOf: ($run.metadata.name)
+              status:
+                phase: Applied
+                plan:
+                  (name != $run.status.plan.name): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              metadata:
+                name: ($run.metadata.name)
+              status:
+                phase: Failed
+                apply:
+                  name: ($run.status.apply.name)
+        - error:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: ($run.status.apply.name)
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml

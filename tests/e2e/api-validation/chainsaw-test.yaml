@@ -1,0 +1,129 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: api-validation
+spec:
+  description: >-
+    The API server refuses a Context that is not complete, an unknown drift
+    action, and a change to an Approval.
+  bindings:
+    - name: spec
+      value:
+        id: smoke1
+        blueprint:
+          sources:
+            - name: core
+              url: https://github.com/windsorcli/core
+          kustomize:
+            - name: app
+              source: core
+  steps:
+    - name: refuse a Context that is not valid
+      try:
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: no-id
+              spec:
+                blueprint: ($spec.blueprint)
+            expect:
+              - check:
+                  ($error != null): true
+                  "(contains($error, 'spec.id: Required value'))": true
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: no-blueprint
+              spec:
+                id: smoke1
+            expect:
+              - check:
+                  ($error != null): true
+                  "(contains($error, 'spec.blueprint: Required value'))": true
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: unknown-drift-action
+              spec:
+                id: smoke1
+                blueprint: ($spec.blueprint)
+                drift:
+                  action: Delete
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'spec.drift.action')): true
+                  (contains($error, 'supported values')): true
+
+    - name: accept a Context and give its defaults
+      try:
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: valid
+              spec: ($spec)
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: valid
+              spec:
+                id: smoke1
+                drift:
+                  action: Report
+
+    - name: refuse a change to an Approval
+      try:
+        # A name of a Run and a digest that no Run has: no controller acts on it.
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: valid
+              spec: &approval
+                runRef:
+                  name: no-run
+                planDigest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                approvedBy: kubernetes-admin
+        - patch:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: valid
+              spec:
+                planDigest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'an Approval cannot change')): true
+        - patch:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: valid
+              spec:
+                runRef:
+                  name: other-run
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'an Approval cannot change')): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: valid
+              spec: *approval

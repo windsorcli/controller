@@ -80,6 +80,42 @@ ConfigMap before the run. With no ConfigMap, the stub fails with the error
 class `Internal`. A new test needs only a script; change the stub only when
 the outcome contract changes.
 
+An error in a Chainsaw expression fails an `assert` at once, with no more
+tries. An `assert` with no name evaluates each object of the kind, such as the
+earlier runs of a test. Give each value that can be missing a default, as in
+`(contains(message || '', 'Held'))`. An `==` or `contains` that compares a
+number from a cluster object with a number in the expression is always false.
+Compare the text, as in `to_string(generation) == '1'`.
+
+### The pending list
+
+`tests/e2e/pending.yaml` names the tests that fail because the controller
+does not have the function yet. The PR that adds a function MUST make its
+tests pass and remove their names from the list, and MUST NOT change what
+they assert. `task e2e:check -- <report>...` compares the reports of a
+full run with the list. It fails when:
+
+- a pending test passes;
+- a test that is not in the list fails;
+- a name in the list has no test;
+- a test has no result;
+- a pending test fails in a step whose name starts with `set up`, because
+  the harness is broken there.
+
+CI runs the suite in five shards, each with its own cluster, and the job
+`e2e` checks the reports of all shards. To run one shard on your machine, set
+`E2E_SHARDS=5 E2E_SHARD=0`.
+
+The folder `tests/e2e/controller` is the one place that installs the
+controller. Its `kustomization.yaml` says what the installed controller
+MUST do. Each test that needs the controller starts with the step
+`steps/install-controller.yaml`, so add the package to that folder and
+leave the tests as they are.
+
+The tests with the prefix `real-` run a released `windsor`, whose path
+is in `E2E_WINDSOR`. They fail in their first step, and stay in the pending
+list, while CI does not set it.
+
 ## Commits and pull requests
 
 Commit and PR titles are `<type>(<scope>): <description>`, with a

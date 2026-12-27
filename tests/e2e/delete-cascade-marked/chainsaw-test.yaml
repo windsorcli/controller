@@ -1,0 +1,127 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: delete-cascade-marked
+spec:
+  description: >-
+    The hold on a Namespace says that the delete removes more objects. So do
+    the holds on the other kinds whose delete removes the objects in them. When
+    removals lists the objects, the run has no hold.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: a-values}
+                    - {action: delete, by: windsor, kind: Namespace, name: b-namespace}
+                    - {action: delete, by: flux, group: apiextensions.k8s.io, kind: CustomResourceDefinition, name: c-widgets.example.com, kustomization: app}
+                    - {action: delete, by: flux, group: helm.toolkit.fluxcd.io, kind: HelmRelease, namespace: apps, name: d-release, kustomization: app}
+                    - {action: delete, by: flux, group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: apps, name: e-nested, kustomization: app}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check the holds
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                (sort_by(holds || `[]`, &object.name)):
+                  - reason: DeleteNotShown
+                    (cascades || `false`): false
+                    object:
+                      kind: ConfigMap
+                      name: a-values
+                  - reason: DeleteNotShown
+                    cascades: true
+                    object:
+                      kind: Namespace
+                      name: b-namespace
+                  - reason: DeleteNotShown
+                    cascades: true
+                    object:
+                      group: apiextensions.k8s.io
+                      kind: CustomResourceDefinition
+                      name: c-widgets.example.com
+                  - reason: DeleteNotShown
+                    cascades: true
+                    object:
+                      group: helm.toolkit.fluxcd.io
+                      kind: HelmRelease
+                      name: d-release
+                  - reason: DeleteNotShown
+                    cascades: true
+                    object:
+                      group: kustomize.toolkit.fluxcd.io
+                      kind: Kustomization
+                      name: e-nested
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml
+    - name: hand off removals with the objects
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  removals:
+                    - {kind: ConfigMap, namespace: apps, name: a-values}
+                    - {kind: Namespace, name: b-namespace}
+                    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition, name: c-widgets.example.com}
+                    - {group: helm.toolkit.fluxcd.io, kind: HelmRelease, namespace: apps, name: d-release}
+                    - {group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: apps, name: e-nested}
+    - name: wait for the second run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2

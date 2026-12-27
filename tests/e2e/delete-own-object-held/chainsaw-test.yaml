@@ -1,0 +1,102 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: delete-own-object-held
+spec:
+  description: >-
+    A delete of a Secret, a ConfigMap, or a source that removals does not list
+    holds the run with the reason DeleteNotShown. So does a delete that windsor
+    makes to create the object again.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: system-gitops, name: a-values}
+                    - {action: delete, by: windsor, kind: Secret, namespace: apps, name: b-token}
+                    - {action: delete, by: windsor, group: source.toolkit.fluxcd.io, kind: OCIRepository, namespace: system-gitops, name: c-source}
+                    - {action: delete, by: windsor, kind: Secret, namespace: apps, name: d-immutable, recreate: true}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check the holds
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                (sort_by(holds || `[]`, &object.name)):
+                  - reason: DeleteNotShown
+                    (recreate || `false`): false
+                    object:
+                      kind: ConfigMap
+                      namespace: system-gitops
+                      name: a-values
+                  - reason: DeleteNotShown
+                    (recreate || `false`): false
+                    object:
+                      kind: Secret
+                      namespace: apps
+                      name: b-token
+                  - reason: DeleteNotShown
+                    (recreate || `false`): false
+                    object:
+                      group: source.toolkit.fluxcd.io
+                      kind: OCIRepository
+                      namespace: system-gitops
+                      name: c-source
+                  - reason: DeleteNotShown
+                    recreate: true
+                    object:
+                      kind: Secret
+                      namespace: apps
+                      name: d-immutable
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml

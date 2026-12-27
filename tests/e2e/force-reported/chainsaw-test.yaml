@@ -1,0 +1,69 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: force-reported
+spec:
+  description: >-
+    A Kustomization with force gives an event of the Run with its name, and the
+    run continues.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: change, by: windsor, group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: ingress-nginx}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    kustomize:
+                      - {name: app, source: core, targetNamespace: apps}
+                      - {name: ingress-nginx, source: core, targetNamespace: apps, force: true}
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check that the run had no hold
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                (length(holds || `[]`)): 0
+    - name: check the event
+      try:
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: v1
+              kind: Event
+              involvedObject:
+                apiVersion: windsorcli.dev/v1alpha1
+                kind: Run
+              (contains(message || '', 'ingress-nginx')): true

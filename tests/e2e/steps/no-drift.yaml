@@ -1,0 +1,19 @@
+# Checks that a Context has no drift: no condition Drifted that is True, and no
+# object in the result of the last check.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: no-drift
+spec:
+  bindings:
+    - name: context
+      value: smoke
+  try:
+    - assert:
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Context
+          metadata:
+            name: ($context)
+          (length((status.conditions || `[]`)[?type == 'Drifted' && status == 'True'])): 0
+          (status.drift.count || `0`): 0

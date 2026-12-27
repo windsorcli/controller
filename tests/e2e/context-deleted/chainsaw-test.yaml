@@ -1,0 +1,132 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: context-deleted
+spec:
+  description: >-
+    When a person deletes the Context during an apply, the Job finishes its
+    writes. Every object of Flux stays, and so does what Flux applied.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                    - apiVersion: source.toolkit.fluxcd.io/v1
+                      kind: OCIRepository
+                      metadata: {name: core, namespace: system-gitops}
+                      spec:
+                        interval: 1h
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint
+                        ref: {tag: v1}
+                        insecure: true
+                        secretRef: {name: registry}
+                    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+                      kind: Kustomization
+                      metadata: {name: app, namespace: system-gitops}
+                      spec:
+                        interval: 1h
+                        path: ./
+                        prune: true
+                        sourceRef: {kind: OCIRepository, name: core}
+                        targetNamespace: apps
+                apply:
+                  waitAfterWrite: 15s
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: delete the Context after the first write of the apply
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        - error:
+            timeout: 1s
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: app
+        - command:
+            entrypoint: kubectl
+            args: [delete, contexts.windsorcli.dev, smoke, --namespace=$NAMESPACE, --wait=false]
+    - name: check that the Job finishes
+      try:
+        - assert:
+            resource: &source
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: core
+                (deletionTimestamp == null): true
+        - assert:
+            resource: &kustomization
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: app
+                (deletionTimestamp == null): true
+              status:
+                (conditions[?type == 'Ready'] | [0].status): 'True'
+        - assert:
+            resource: &app
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: app
+                namespace: apps
+              data:
+                version: v1
+    - name: wait for the Context to be gone
+      try:
+        - error:
+            timeout: 1m
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+        - error:
+            timeout: 1m
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              status:
+                (active || `0`): 1
+        - sleep:
+            duration: 10s
+    - name: check that every object of Flux stays
+      try:
+        - assert:
+            timeout: 5s
+            resource: *source
+        - assert:
+            timeout: 5s
+            resource: *kustomization
+        - assert:
+            timeout: 5s
+            resource: *app
+        - assert:
+            timeout: 5s
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps

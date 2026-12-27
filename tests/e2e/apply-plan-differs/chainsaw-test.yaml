@@ -1,0 +1,118 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: apply-plan-differs
+spec:
+  description: >-
+    When the apply Job finds another plan, it changes nothing. A new run plans
+    the same input again, and needs its own approval.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: old}
+                apply:
+                  cluster:
+                    objects:
+                      - apiVersion: v1
+                        kind: ConfigMap
+                        metadata: {name: settings, namespace: apps}
+                        data: {version: v2}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: approve the run
+      use:
+        template: ../steps/approve.yaml
+    - name: wait for the apply Job to find another plan
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                (contains(['Failed', 'Superseded'], phase)): true
+                apply:
+                  outcome:
+                    result: Failed
+                    clusterChanged: false
+                    error:
+                      class: PlanDiffers
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: first
+                value: (json_parse($stdout).items[?status.apply.outcome.error.class == 'PlanDiffers'] | [0].metadata.name)
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+                trigger: Handoff
+                retryOf: ($first)
+              status:
+                phase: Held
+    - name: check that the new run did not apply
+      try:
+        - sleep:
+            duration: 5s
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                (retryOf != null): true
+              status:
+                phase: Held
+                (approval == null): true
+                (apply == null): true
+        - error:
+            timeout: 5s
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 2

@@ -1,0 +1,24 @@
+# Waits for the controller to make a Run for a generation of a Context.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: run-starts
+spec:
+  bindings:
+    - name: context
+      value: smoke
+    - name: generation
+      value: 1
+    - name: trigger
+      value: Handoff
+  try:
+    - assert:
+        timeout: 30s
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Run
+          spec:
+            contextRef:
+              name: ($context)
+              generation: ($generation)
+            trigger: ($trigger)

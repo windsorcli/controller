@@ -1,0 +1,118 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: approve-old-run
+spec:
+  description: >-
+    An approval of a run that a newer run replaced does nothing, also when both
+    runs have the same plan. The newer run needs its own approval.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: old}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to be replaced
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Superseded
+    - name: wait for the second run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Held
+    - name: approve the first run
+      use:
+        template: ../steps/approve.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Superseded
+    - name: give the controller time to act
+      try:
+        - sleep:
+            duration: 5s
+    - name: check that the first run did not apply
+      use:
+        template: ../steps/nothing-applied.yaml
+    - name: check that the second run did not apply
+      use:
+        template: ../steps/nothing-applied.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+    - name: check that the first run is replaced
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Superseded
+    - name: check that the second run is held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Held
+    - name: approve the second run
+      use:
+        template: ../steps/approve.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: approval
+              value: second
+    - name: wait for the second run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2

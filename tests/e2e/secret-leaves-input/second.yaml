@@ -1,0 +1,16 @@
+secrets:
+  - name: app-token
+    kustomization: app
+    namespaces: [apps]
+    data:
+      token: example-app-token
+  - name: old-token
+    kustomization: app
+    namespaces: [apps]
+    data:
+      token: example-old-token
+  - name: new-token
+    kustomization: app
+    namespaces: [apps]
+    data:
+      token: example-new-token

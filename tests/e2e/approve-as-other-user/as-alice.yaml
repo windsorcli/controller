@@ -1,0 +1,9 @@
+apiVersion: windsorcli.dev/v1alpha1
+kind: Approval
+metadata:
+  name: approval
+spec:
+  runRef:
+    name: smoke-1
+  planDigest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  approvedBy: alice

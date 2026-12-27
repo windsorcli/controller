@@ -1,0 +1,65 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: plan-too-large
+spec:
+  description: >-
+    A plan that is too large to store fails the run with PlanFailed and the
+    size of the plan. The controller does not apply or store a part of it.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  moreCreates: 10000
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Failed
+    - name: wait for the Context to show the failure
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: status
+              value: 'False'
+            - name: reason
+              value: PlanFailed
+    - name: check the size in the message and that no plan is stored
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                (conditions[?type == 'Ready'] | [0]):
+                  (regex_match('[0-9]([.,][0-9]+)? ?(bytes|[KMk]i?B)', message || '')): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                (planRef == null): true
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml

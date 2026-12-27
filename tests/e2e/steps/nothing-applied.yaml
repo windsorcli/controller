@@ -1,0 +1,30 @@
+# Checks that no Run of a generation started an apply Job, and that the apply
+# did not write the ConfigMap settings, which is in the script of the test.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: nothing-applied
+spec:
+  bindings:
+    - name: context
+      value: smoke
+    - name: generation
+      value: 1
+  try:
+    - error:
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Run
+          spec:
+            contextRef:
+              name: ($context)
+              generation: ($generation)
+          status:
+            (apply != null): true
+    - error:
+        resource:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: settings
+            namespace: apps

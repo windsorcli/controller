@@ -1,0 +1,43 @@
+# Waits for a Run of a Context to end in a phase. A Run that ends in another
+# phase fails the step without the full wait.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: wait-run
+spec:
+  bindings:
+    - name: context
+      value: smoke
+    # metadata.generation of the Context that the Run plans.
+    - name: generation
+      value: 1
+    - name: trigger
+      value: Handoff
+    - name: phase
+      value: Applied
+  try:
+    - assert:
+        timeout: 30s
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Run
+          spec: &spec
+            contextRef:
+              name: ($context)
+              generation: ($generation)
+            trigger: ($trigger)
+    - assert:
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Run
+          spec: *spec
+          status:
+            (contains(['Held', 'Applied', 'Checked', 'Failed', 'Superseded'], phase)): true
+    - assert:
+        timeout: 10s
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Run
+          spec: *spec
+          status:
+            phase: ($phase)

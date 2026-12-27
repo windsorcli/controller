@@ -1,0 +1,265 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: outcome-wrong-sender
+spec:
+  description: >-
+    The controller refuses an outcome with no token, from another pod in the
+    namespace, and from the Job of another run. It accepts the outcome from the
+    Job of the run.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                plan:
+                  wait: 10s
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: keep a token of the first run
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                phase: Planning
+                plan:
+                  (inputGivenAt != null): true
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0])
+        - command:
+            env:
+              - name: JOB
+                value: ($run.status.plan.name)
+            entrypoint: kubectl
+            args: [get, pods, --namespace=$NAMESPACE, --selector=batch.kubernetes.io/job-name=$JOB, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: pod
+                value: (json_parse($stdout).items[0])
+        - command:
+            env:
+              - name: POD
+                value: ($pod.metadata.name)
+              - name: ACCOUNT
+                value: ($pod.spec.serviceAccountName)
+            entrypoint: kubectl
+            args: &token [create, token, $ACCOUNT, --namespace=$NAMESPACE, --audience=windsor-controller, --bound-object-kind=Pod, --bound-object-name=$POD]
+            skipLogOutput: true
+            outputs:
+              - name: token
+                value: (trim_space($stdout))
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: e2e-old-token
+              stringData:
+                token: ($token)
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: make the next plan wait
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                plan:
+                  wait: 1m
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+    - name: send outcomes to the second run
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 2
+              status:
+                phase: Planning
+                plan:
+                  (inputGivenAt != null): true
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '2'] | [0])
+        - command:
+            env:
+              - name: JOB
+                value: ($run.status.plan.name)
+            entrypoint: kubectl
+            args: [get, pods, --namespace=$NAMESPACE, --selector=batch.kubernetes.io/job-name=$JOB, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: pod
+                value: (json_parse($stdout).items[0])
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: e2e-other
+              spec:
+                serviceAccountName: default
+                terminationGracePeriodSeconds: 0
+                containers:
+                  - name: idle
+                    image: windsor-stub:dev
+                    imagePullPolicy: Never
+                    command: [outcome, /outcome.json]
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: e2e-other-plan-account
+              spec:
+                serviceAccountName: ($pod.spec.serviceAccountName)
+                terminationGracePeriodSeconds: 0
+                containers:
+                  - name: idle
+                    image: windsor-stub:dev
+                    imagePullPolicy: Never
+                    command: [outcome, /outcome.json]
+        - command:
+            env:
+              - name: POD
+                value: ($pod.metadata.name)
+              - name: ACCOUNT
+                value: ($pod.spec.serviceAccountName)
+            entrypoint: kubectl
+            args: &token [create, token, $ACCOUNT, --namespace=$NAMESPACE, --audience=windsor-controller, --bound-object-kind=Pod, --bound-object-name=$POD]
+            skipLogOutput: true
+            outputs:
+              - name: right
+                value: (trim_space($stdout))
+        - command:
+            env:
+              - name: POD
+                value: ('e2e-other')
+              - name: ACCOUNT
+                value: ('default')
+            entrypoint: kubectl
+            args: *token
+            skipLogOutput: true
+            outputs:
+              - name: other
+                value: (trim_space($stdout))
+        - command:
+            env:
+              - name: POD
+                value: ('e2e-other-plan-account')
+              - name: ACCOUNT
+                value: ($pod.spec.serviceAccountName)
+            entrypoint: kubectl
+            args: *token
+            skipLogOutput: true
+            outputs:
+              - name: otherPlanAccount
+                value: (trim_space($stdout))
+        - command:
+            entrypoint: kubectl
+            args: [get, secret, e2e-old-token, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: oldRun
+                value: (base64_decode(json_parse($stdout).data.token))
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: e2e-sender
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                containers:
+                  - name: sender
+                    image: windsor-stub:dev
+                    imagePullPolicy: Never
+                    command: [sender]
+                    args:
+                      - (join('=', ['--run', $run.metadata.name]))
+                      - --step=plan
+                      - '--document={"schemaVersion":1,"command":"plan","windsorVersion":"v0.0.0-stub","startedAt":"2026-01-02T03:04:05Z","finishedAt":"2026-01-02T03:04:06Z","result":"Failed","error":{"class":"Internal","message":"the test sent this outcome","retryable":false}}'
+                      - --token=noToken=
+                      - (join('', ['--token=other=', $other]))
+                      - (join('', ['--token=otherPlanAccount=', $otherPlanAccount]))
+                      - (join('', ['--token=oldRun=', $oldRun]))
+                      - (join('', ['--token=right=', $right]))
+                    env:
+                      - name: URL
+                        valueFrom:
+                          configMapKeyRef:
+                            name: e2e-runner-endpoint
+                            key: url
+                      - name: METHOD
+                        valueFrom:
+                          configMapKeyRef:
+                            name: e2e-runner-endpoint
+                            key: method
+                      - name: CA_FILE
+                        valueFrom:
+                          configMapKeyRef:
+                            name: e2e-runner-endpoint
+                            key: ca-file
+                    volumeMounts: ($pod.spec.containers[0].volumeMounts)
+                # The volumes of the plan have the certificate authority.
+                volumes: ($pod.spec.volumes)
+        # The sender sends the good token last.
+        - assert:
+            timeout: 1m
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: e2e-sender
+              status:
+                phase: Succeeded
+                (json_parse(containerStatuses[0].state.terminated.message || '{}')):
+                  (contains(['401', '403'], to_string(noToken))): true
+                  (contains(['401', '403'], to_string(other))): true
+                  (contains(['401', '403'], to_string(otherPlanAccount))): true
+                  (contains(['401', '403'], to_string(oldRun))): true
+                  (right >= `200` && right < `300`): true
+    - name: check that the run used the outcome from its Job
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 2
+              status:
+                phase: Failed
+                plan:
+                  outcome:
+                    result: Failed
+                    error:
+                      message: the test sent this outcome

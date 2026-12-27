@@ -1,0 +1,54 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: alert-webhook-signature
+spec:
+  description: >-
+    A failed run sends a request to the webhook. The receiver finds the
+    HMAC-SHA256 of the body, made with the shared key, in a header.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                plan:
+                  error: {class: Internal, message: The test stops the plan., retryable: false}
+    - name: set up the alert receiver
+      use:
+        template: ../steps/alert-receiver.yaml
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Failed
+    - name: check the request
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0].metadata.name)
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: alerts
+              (json_parse(data."requests.json" || '[]')[?path == '/webhook']):
+                - method: POST
+                  signed: true
+                  (contains(body, $run)): true

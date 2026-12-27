@@ -1,0 +1,91 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: runner-double-start
+spec:
+  description: >-
+    A second process of the runner in one Job does not start windsor, and the
+    first one ends the run.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                apply:
+                  waitAfterWrite: 30s
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+    - name: start the runner of the apply again
+      try:
+        - assert:
+            resource: &settings
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+        # A second windsor writes this object again.
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: ConfigMap
+              name: settings
+              namespace: apps
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: apply
+                value: (json_parse($stdout).items[0].status.apply)
+        - command:
+            env:
+              - name: JOB
+                value: ($apply.name)
+            entrypoint: probe
+            args: [run-again, $JOB]
+        - error:
+            timeout: 5s
+            resource: *settings
+        # The first process still runs, and got its input once.
+        - assert:
+            timeout: 1s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                phase: Applying
+                apply:
+                  name: ($apply.name)
+                  inputGivenAt: ($apply.inputGivenAt)
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: check that windsor ran once
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                apply:
+                  outcome:
+                    result: Succeeded
+        - error:
+            resource: *settings

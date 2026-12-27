@@ -30,6 +30,14 @@ spec:
               ($error != null): true
               (contains($stderr, 'UNAUTHORIZED') || contains($stderr, '401 Unauthorized')): true
 
+    # job-rights ignores the rights that the API server gives to every
+    # ServiceAccount. This step fails when a new version of Kubernetes changes them.
+    - name: check the default rights of a ServiceAccount
+      try:
+        - command:
+            entrypoint: probe
+            args: [rights, --as, 'system:serviceaccount:default:no-rights', --expect, no-rights.yaml]
+
     - name: pull with Flux
       try:
         - apply:
@@ -109,6 +117,10 @@ spec:
           bindings:
             - name: artifact
               value: artifact/v1
+            - name: context
+              value: context.yaml
+            - name: secrets
+              value: secrets.yaml
 
     - name: check the handoff
       try:
@@ -560,6 +572,8 @@ spec:
               value: artifact/v1
             - name: context
               value: context-no-sign-in.yaml
+            - name: secrets
+              value: secrets.yaml
 
     - name: pull with no sign-in
       use:

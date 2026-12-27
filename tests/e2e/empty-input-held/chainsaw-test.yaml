@@ -1,0 +1,106 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: empty-input-held
+spec:
+  description: >-
+    An input with no Kustomizations, after a good run, holds the run with the
+    reason EmptyInput. This includes an input whose removals list all of them.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  kustomizations:
+                    - name: app
+                      inventory: [apps_app__ConfigMap]
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: make the next run write an object
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  kustomizations:
+                    - name: app
+                      inventory: [apps_app__ConfigMap]
+    - name: hand off an input with no Kustomizations
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    kustomize: []
+                  removals:
+                    - {group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: app}
+                    - {kind: ConfigMap, namespace: apps, name: app}
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check the hold
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 2
+              status:
+                (length(holds || `[]`)): 1
+                (holds[0].reason): EmptyInput
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2

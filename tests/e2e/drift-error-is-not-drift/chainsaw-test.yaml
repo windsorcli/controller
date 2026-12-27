@@ -1,0 +1,200 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-error-is-not-drift
+spec:
+  description: >-
+    A drift check that fails gives an error with the reason PlanFailed, and the
+    last drift result stays. This includes a check that cannot use the Secret
+    of the handoff because another one has its name.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Report}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: change the ConfigMap
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+    - name: wait for the drift
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  count: 1
+                  objects:
+                    - {kind: ConfigMap, namespace: apps, name: settings}
+                (conditions[?type == 'Drifted'] | [0]):
+                  status: 'True'
+                  (contains(message || '', 'Terraform layer not observed')): true
+    - name: make the checks fail
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  error: {class: ClusterUnavailable, message: The test stops the check.}
+    - name: wait for a check to fail
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+                trigger: DriftCheck
+              status:
+                phase: Failed
+                (apply == null): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                (length((conditions || `[]`)[?status == 'False' && reason == 'PlanFailed'])): 1
+    - name: restore the ConfigMap
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+        - sleep:
+            duration: 15s
+    - name: check that the last result stays
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                drift:
+                  count: 1
+                  objects:
+                    - {kind: ConfigMap, namespace: apps, name: settings}
+                (conditions[?type == 'Drifted'] | [0]):
+                  status: 'True'
+                  (contains(message || '', 'Terraform layer not observed')): true
+    - name: make the checks succeed
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: wait for a check with no drift
+      use:
+        template: ../steps/no-drift.yaml
+    - name: replace the Secret of the handoff
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, secret, smoke-secrets-1, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: data
+                value: (json_parse($stdout).data)
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: failed
+                value: (json_parse($stdout).items[?status.phase == 'Failed'].metadata.name)
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: Secret
+              name: smoke-secrets-1
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-1
+                labels:
+                  windsorcli.dev/handoff: 'true'
+              immutable: true
+              data: ($data)
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              metadata:
+                (contains($failed, name)): false
+              spec:
+                trigger: DriftCheck
+              status:
+                phase: Failed
+                (apply == null): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                (length((conditions || `[]`)[?status == 'False' && reason == 'PlanFailed'])): 1
+    - name: check that there is no drift
+      use:
+        template: ../steps/no-drift.yaml

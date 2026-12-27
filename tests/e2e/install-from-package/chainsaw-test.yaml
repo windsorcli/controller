@@ -1,0 +1,136 @@
+# The package is an OCI artifact in the registry of the harness, at
+# oci://registry.registry.svc.cluster.local:5000/controller:e2e. `task e2e:test`
+# MUST push it before the tests, with the stub in the runner image.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: install-from-package
+spec:
+  description: >-
+    Flux installs the package of the controller from a registry in a cluster
+    that has no part of it, and a handoff applies. Each image has a digest.
+  steps:
+    - name: set up a cluster with no part of the controller
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [delete, --filename, ../../../config/crd, --ignore-not-found]
+      cleanup:
+        - command: &crds
+            entrypoint: kubectl
+            args: [apply, --filename, ../../../config/crd]
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'contexts.windsorcli.dev,runs.windsorcli.dev,approvals.windsorcli.dev,jobs', --all, --namespace=$NAMESPACE]
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'kustomizations.kustomize.toolkit.fluxcd.io', --all, --namespace=$NAMESPACE]
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'ocirepositories,gitrepositories', --all, --namespace=$NAMESPACE]
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'configmaps,secrets', --namespace=$NAMESPACE, '--field-selector=metadata.name!=kube-root-ca.crt,metadata.name!=registry']
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'configmaps,secrets,roles,rolebindings', --namespace=apps, '--field-selector=metadata.name!=kube-root-ca.crt']
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'roles,rolebindings', windsor-plan-registry, --namespace=$NAMESPACE, --ignore-not-found]
+        # Flux deletes the CRDs with the package, and the next test needs them.
+        - command: *crds
+    - name: set up the Flux objects of the package
+      try:
+        - apply:
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: windsor-controller
+              spec:
+                interval: 1h
+                url: oci://registry.registry.svc.cluster.local:5000/controller
+                ref:
+                  tag: e2e
+                insecure: true
+                secretRef:
+                  name: registry
+        - apply:
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: windsor-controller
+              spec:
+                interval: 1h
+                retryInterval: 5s
+                path: ./
+                prune: true
+                wait: true
+                sourceRef:
+                  kind: OCIRepository
+                  name: windsor-controller
+    - name: wait for Flux to pull the package
+      try:
+        - assert:
+            timeout: 30s
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: windsor-controller
+              (status.conditions[?type == 'Ready'] | [0].status): 'True'
+    - name: wait for Flux to install the package
+      try:
+        - assert:
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: windsor-controller
+              (status.conditions[?type == 'Ready'] | [0].status): 'True'
+    - name: write the script of the stub
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: hand off a change
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check the object of the run and the images
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+        - command:
+            entrypoint: kubectl
+            args: [get, deployments, --namespace=$NAMESPACE, --selector=kustomize.toolkit.fluxcd.io/name=windsor-controller, --output=json]
+            skipLogOutput: true
+            check: &digests
+              (length(json_parse($stdout).items) > `0`): true
+              (json_parse($stdout).items[].spec.template.spec.[containers, initContainers][][].image | [?!contains(@, '@sha256:')]): []
+        - command:
+            entrypoint: kubectl
+            args: [get, jobs, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check: *digests

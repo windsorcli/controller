@@ -1,0 +1,96 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: plan-unknown-held
+spec:
+  description: >-
+    A plan that cannot list the deletes of a Kustomization holds the run with
+    the reason PlanUnknown.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  kustomizations:
+                    - name: app
+                      deletes: {status: unknown, reason: BuildFailed}
+                    - name: old-app
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  removals:
+                    - {group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: old-app}
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check the holds
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                # The controller cannot build app. Flux has no inventory of old-app, which
+                # leaves the blueprint.
+                (sort_by(holds || `[]`, &object.name)):
+                  - reason: PlanUnknown
+                    object:
+                      group: kustomize.toolkit.fluxcd.io
+                      kind: Kustomization
+                      namespace: system-gitops
+                      name: app
+                  - reason: PlanUnknown
+                    object:
+                      group: kustomize.toolkit.fluxcd.io
+                      kind: Kustomization
+                      namespace: system-gitops
+                      name: old-app
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml

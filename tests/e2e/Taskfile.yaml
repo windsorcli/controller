@@ -1,10 +1,15 @@
 version: '3'
 
 vars:
-  E2E_DIR: '{{.ROOT_DIR}}/bin/e2e'
+  # With E2E_SHARDS=5 E2E_SHARD=0, the tasks use a cluster of that shard and run
+  # the first fifth of the tests.
+  E2E_SHARDS: '{{.E2E_SHARDS | default 1}}'
+  E2E_SHARD: '{{.E2E_SHARD | default 0}}'
+  E2E_SUFFIX: '{{if ne .E2E_SHARDS "1"}}-{{.E2E_SHARD}}{{end}}'
+  E2E_DIR: '{{.ROOT_DIR}}/bin/e2e{{.E2E_SUFFIX}}'
   # The name has a hash of the path of the checkout, so two worktrees can each
   # have a cluster.
-  E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}'
+  E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}{{.E2E_SUFFIX}}'
   E2E_KUBECONFIG: '{{.E2E_DIR}}/kubeconfig'
 
 tasks:
@@ -37,24 +42,33 @@ tasks:
 
   test:
     desc: Run the end-to-end tests in the cluster. Pass arguments to Chainsaw after --
-    set: [pipefail]
     cmds:
-      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff
-      - docker build --file tests/e2e/Dockerfile --tag windsor-stub:dev .
-      - kind load docker-image windsor-stub:dev --name "{{.E2E_CLUSTER}}"
-      - |
-        host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
-        PATH="{{.E2E_DIR}}:$(aqua root-dir)/bin:$PATH" \
-        KUBECONFIG="{{.E2E_KUBECONFIG}}" \
-        DOCKER_CONFIG="{{.E2E_DIR}}/docker" \
-        E2E_REGISTRY="localhost:${host##*:}" \
-        chainsaw test --config tests/e2e/chainsaw.yaml tests/e2e {{.CLI_ARGS}} | tee "{{.E2E_DIR}}/test.log"
-      # Chainsaw succeeds when its arguments match no test.
-      - |
-        if ! grep -q '^- Passed *tests [1-9]' "{{.E2E_DIR}}/test.log"; then
-          echo "No test ran. Check the arguments after --."
-          exit 1
-        fi
+      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff ./tests/e2e/cmd/probe ./tests/e2e/cmd/real ./tests/e2e/cmd/suite
+      - docker build --target controller --tag controller:dev .
+      - docker build --target runner --tag runner:dev .
+      - docker build --file tests/e2e/Dockerfile --target stub --tag windsor-stub:dev .
+      - docker build --file tests/e2e/Dockerfile --target runner --tag runner-stub:dev .
+      - kind load docker-image controller:dev windsor-stub:dev runner-stub:dev --name "{{.E2E_CLUSTER}}"
+      - rm -f "{{.E2E_DIR}}/report.json"
+      # The exit code of Chainsaw counts the pending tests as failures, so the
+      # program suite reads the report and decides.
+      - cmd: |
+          host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
+          PATH="{{.E2E_DIR}}:$(aqua root-dir)/bin:$PATH" \
+          KUBECONFIG="{{.E2E_KUBECONFIG}}" \
+          DOCKER_CONFIG="{{.E2E_DIR}}/docker" \
+          E2E_REGISTRY="localhost:${host##*:}" \
+          chainsaw test --config tests/e2e/chainsaw.yaml \
+            --report-format JSON --report-path "{{.E2E_DIR}}" --report-name report \
+            --shard-count {{.E2E_SHARDS}} --shard-index {{.E2E_SHARD}} \
+            tests/e2e {{.CLI_ARGS}}
+        ignore_error: true
+      - '"{{.E2E_DIR}}/suite" {{if or .CLI_ARGS (ne .E2E_SHARDS "1")}}--partial{{end}} "{{.E2E_DIR}}/report.json"'
+
+  check:
+    desc: Compare the reports of all shards with the pending list. Pass the reports after --
+    cmds:
+      - go run ./tests/e2e/cmd/suite {{.CLI_ARGS}}
 
   down:
     desc: Remove the cluster of the end-to-end tests

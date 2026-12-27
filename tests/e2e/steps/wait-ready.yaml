@@ -1,0 +1,32 @@
+# Waits for the condition Ready of a Context.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: wait-ready
+spec:
+  bindings:
+    - name: context
+      value: smoke
+    - name: generation
+      value: 1
+    - name: status
+      value: 'True'
+    # An empty reason accepts each one.
+    - name: reason
+      value: ''
+    # Text that the message must have.
+    - name: message
+      value: ''
+  try:
+    - assert:
+        resource:
+          apiVersion: windsorcli.dev/v1alpha1
+          kind: Context
+          metadata:
+            name: ($context)
+          status:
+            observedGeneration: ($generation)
+            (conditions[?type == 'Ready'] | [0]):
+              status: ($status)
+              ($reason == '' || reason == $reason): true
+              (contains(message || '', $message)): true

@@ -1,0 +1,86 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-repair
+spec:
+  description: >-
+    With the action Repair, the controller writes a changed object again.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: change the ConfigMap
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: changed
+    - name: wait for the repair
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: trigger
+              value: Repair
+    - name: check the repair
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                trigger: Repair
+              status:
+                phase: Applied
+                changes:
+                  change: 1
+                (length(holds || `[]`)): 0
+                apply:
+                  outcome:
+                    clusterChanged: true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+    - name: wait for a check with no drift
+      use:
+        template: ../steps/no-drift.yaml
+    - name: check that the Context is ready
+      use:
+        template: ../steps/wait-ready.yaml

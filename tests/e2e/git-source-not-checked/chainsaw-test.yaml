@@ -1,0 +1,74 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: git-source-not-checked
+spec:
+  description: >-
+    A Kustomization with a Git source applies with no hold, and the status of
+    the Context has its name in deletesNotChecked.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  blueprint:
+                    sources:
+                      - name: core
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint:v1
+                        secretName: registry
+                      - name: platform
+                        url: https://git.example.com/platform.git
+                        ref: {branch: main}
+                    kustomize:
+                      - {name: app, source: core, targetNamespace: apps}
+                      - {name: from-git, source: platform, targetNamespace: apps}
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check that the run had no hold
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                (length(holds || `[]`)): 0
+                (approval == null): true
+    - name: check the status of the Context
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                deletesNotChecked: [from-git]

@@ -3,6 +3,7 @@ module github.com/windsorcli/controller
 go 1.27.5
 
 require (
+	github.com/creack/pty v1.1.24
 	github.com/go-logr/logr v1.4.3
 	github.com/google/go-cmp v0.7.0
 	golang.org/x/crypto v0.60.0

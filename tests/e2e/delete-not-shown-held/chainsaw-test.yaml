@@ -1,0 +1,117 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: delete-not-shown-held
+spec:
+  description: >-
+    A delete that removals does not list holds the run with the reason
+    DeleteNotShown, and nothing is applied. An entry for a Kustomization does
+    not cover the objects in it.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: old}
+                  kustomizations:
+                    - name: old-app
+                      inventory: [apps_web_apps_Deployment]
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  removals:
+                    - {group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: old-app}
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: check the holds
+      try:
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  name: smoke
+                  generation: 1
+              status:
+                (sort_by(holds || `[]`, &object.name)):
+                  - reason: DeleteNotShown
+                    object:
+                      kind: ConfigMap
+                      namespace: apps
+                      name: old
+                  - reason: DeleteNotShown
+                    object:
+                      group: apps
+                      kind: Deployment
+                      namespace: apps
+                      name: web
+    - name: check that the Context tells how to continue
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[0].metadata.name)
+        - assert:
+            timeout: 10s
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              (contains(status.conditions[?type == 'Ready'] | [0].message || '', join(' ', ['windsor approve', $run]))): true
+        - command:
+            entrypoint: probe
+            args: [metrics, 'windsor_context_held_runs{context="smoke"} = 1']
+        - sleep:
+            duration: 5s
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml

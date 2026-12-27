@@ -1,0 +1,100 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: approve-wrong-digest
+spec:
+  description: >-
+    An Approval with a short digest or with the digest of another plan does not
+    start the apply. The full digest starts it.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: old}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: phase
+              value: Held
+    - name: approve with a short digest
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[0].metadata.name)
+        # The API server refuses this object.
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: short
+              spec:
+                runRef:
+                  name: ($run)
+                planDigest: sha256:0123456789ab
+                approvedBy: kubernetes-admin
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'spec.planDigest')): true
+    - name: approve with another digest
+      use:
+        template: ../steps/approve.yaml
+        with:
+          bindings:
+            - name: approval
+              value: other
+            - name: digest
+              value: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    - name: give the controller time to act
+      try:
+        - sleep:
+            duration: 5s
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml
+    - name: check that the run is held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Held
+    - name: approve with the full digest
+      use:
+        template: ../steps/approve.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml

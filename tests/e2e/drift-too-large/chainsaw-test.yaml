@@ -1,0 +1,137 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-too-large
+spec:
+  description: >-
+    The controller repairs 10 changes. It holds a repair with 11 changes with
+    the reason TooManyChanges.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-01, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-02, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-03, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-04, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-05, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-06, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-07, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-08, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-09, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-10, namespace: apps}, data: {version: v1}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-11, namespace: apps}, data: {version: v1}}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: patch
+              value: |
+                spec:
+                  drift: {interval: 10s, action: Repair}
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: make the checks find 10 changes
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-01, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-02, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-03, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-04, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-05, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-06, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-07, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-08, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-09, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-10, namespace: apps}, data: {version: v2}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-11, namespace: apps}, data: {version: v1}}
+    - name: wait for the repair
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: trigger
+              value: Repair
+    - name: check that the repair wrote the 10 objects
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, configmaps, --namespace=apps, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items[?data.version == 'v2'])): 10
+    - name: make the checks find 11 changes
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-01, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-02, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-03, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-04, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-05, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-06, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-07, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-08, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-09, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-10, namespace: apps}, data: {version: v3}}
+                    - {apiVersion: v1, kind: ConfigMap, metadata: {name: settings-11, namespace: apps}, data: {version: v3}}
+    - name: wait for a held repair
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                trigger: Repair
+              status:
+                phase: Held
+                changes:
+                  change: 11
+                (length(holds || `[]`)): 1
+                (holds[0].reason): TooManyChanges
+                (apply == null): true
+    - name: wait for the Context to show the hold
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 1
+            - name: status
+              value: 'False'
+            - name: reason
+              value: Held
+    - name: give the controller time to act
+      try:
+        - sleep:
+            duration: 5s
+    - name: check that the held repair wrote nothing
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, configmaps, --namespace=apps, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items[?data.version == 'v3'])): 0
