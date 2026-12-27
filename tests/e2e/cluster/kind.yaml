@@ -1,0 +1,9 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # The NodePort of the registry. kind chooses a free port on the host.
+      - containerPort: 30500
+        listenAddress: 127.0.0.1
+        hostPort: 0
