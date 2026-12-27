@@ -43,6 +43,14 @@ func fluxWith(name string, status metav1.ConditionStatus) *unstructured.Unstruct
 	return u
 }
 
+func waiting(name string) *unstructured.Unstructured {
+	u := fluxWith(name, "False")
+	conditions, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	conditions[0].(map[string]any)["reason"] = reasonDependencyNotReady
+	u.Object["status"] = map[string]any{"conditions": conditions}
+	return u
+}
+
 func TestHealth(t *testing.T) {
 	then := metav1.NewTime(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 	tests := []struct {
@@ -69,6 +77,8 @@ func TestHealth(t *testing.T) {
 			[]*unstructured.Unstructured{fluxWith("app", "Unknown")}, "False", reasonUnhealthy, true},
 		{"reconciling keeps a success", "Applied", "Applied",
 			[]*unstructured.Unstructured{fluxWith("app", "Unknown")}, "True", "Applied", true},
+		{"waiting for a dependency keeps a success", "Applied", "Applied",
+			[]*unstructured.Unstructured{waiting("app")}, "True", "Applied", true},
 		{"missing objects", "Applied", "Applied", nil, "True", "Applied", true},
 		{"a failed run stays", "PlanFailed", "PlanFailed",
 			[]*unstructured.Unstructured{fluxWith("app", "False")}, "False", "PlanFailed", false},

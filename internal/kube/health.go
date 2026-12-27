@@ -19,6 +19,9 @@ import (
 
 const (
 	reasonUnhealthy = "Unhealthy"
+	// reasonDependencyNotReady is the reason Flux gives a Kustomization that
+	// waits for the ones in its dependsOn.
+	reasonDependencyNotReady = "DependencyNotReady"
 	// maxNamed is how many objects the message of an unhealthy context names.
 	maxNamed = 5
 )
@@ -58,7 +61,8 @@ func fluxObjects(b v1alpha1.Blueprint, namespace string) []fluxObject {
 // health changes the condition Ready in status after what Flux says about the
 // objects of the last applied run. It applies only while that condition is True
 // or already Unhealthy, so it never hides what a run says. A missing object is
-// not judged, and an object that Flux still reconciles keeps the last verdict.
+// not judged, and an object that Flux still reconciles or that waits for a
+// dependency keeps the last verdict.
 // The message has kinds, names, and reasons only, because a message of Flux can
 // have a secret value in it.
 func (r *Reconciler) health(ctx context.Context, c *v1alpha1.Context, status *v1alpha1.ContextStatus) error {
@@ -116,9 +120,9 @@ func (r *Reconciler) judge(ctx context.Context, c *v1alpha1.Context, run string)
 		if err != nil {
 			return nil, false, err
 		}
-		switch status, reason := fluxReady(object); status {
-		case metav1.ConditionTrue:
-		case metav1.ConditionFalse:
+		switch status, reason := fluxReady(object); {
+		case status == metav1.ConditionTrue:
+		case status == metav1.ConditionFalse && reason != reasonDependencyNotReady:
 			unhealthy = append(unhealthy, fmt.Sprintf("%s %s/%s (%s)", o.kind.Kind, o.namespace, o.name, reason))
 		default:
 			pending = true
