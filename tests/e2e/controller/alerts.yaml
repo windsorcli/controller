@@ -1,0 +1,12 @@
+# Where the controller sends alerts in the tests, and the key that signs the
+# requests to the webhook. steps/alert-receiver.yaml runs the receiver, which
+# reads the key from this Secret.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: e2e-alerts
+  namespace: system-gitops
+stringData:
+  slack-url: http://alert-receiver.system-gitops.svc.cluster.local/slack
+  webhook-url: http://alert-receiver.system-gitops.svc.cluster.local/webhook
+  webhook-key: e2e-signing-key

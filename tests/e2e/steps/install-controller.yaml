@@ -1,0 +1,36 @@
+# Installs the controller from tests/e2e/controller. Use it as the first step of
+# a test: its cleanup is then the last one, and it removes all that the
+# controller and the stub made while the controller still runs.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: install-controller
+spec:
+  try:
+    - command:
+        entrypoint: kubectl
+        args: [apply, --kustomize, ../controller]
+    - command:
+        timeout: 3m
+        entrypoint: kubectl
+        args: [rollout, status, deployment, -n, system-gitops, -l, e2e.windsorcli.dev/controller=true, --timeout=170s]
+  cleanup:
+    - command:
+        entrypoint: kubectl
+        args: [delete, 'contexts.windsorcli.dev,runs.windsorcli.dev,approvals.windsorcli.dev,jobs', --all, -n, system-gitops]
+    - command:
+        entrypoint: kubectl
+        args: [delete, 'kustomizations.kustomize.toolkit.fluxcd.io,ocirepositories,gitrepositories', --all, -n, system-gitops]
+    - command:
+        entrypoint: kubectl
+        args: [delete, --kustomize, ../controller, --ignore-not-found]
+    # The Secret registry is the sign-in of the registry in the harness.
+    - command:
+        entrypoint: kubectl
+        args: [delete, 'configmaps,secrets', -n, system-gitops, '--field-selector=metadata.name!=kube-root-ca.crt,metadata.name!=registry']
+    - command:
+        entrypoint: kubectl
+        args: [delete, 'configmaps,secrets,roles,rolebindings', -n, apps, '--field-selector=metadata.name!=kube-root-ca.crt']
+    - command:
+        entrypoint: kubectl
+        args: [delete, 'roles,rolebindings', windsor-plan-registry, -n, system-gitops, --ignore-not-found]

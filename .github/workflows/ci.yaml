@@ -69,11 +69,18 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: docker run --rm "$TARGET:ci" --version
 
-  e2e:
-    name: e2e
+  e2e-shard:
+    name: e2e (${{ matrix.shard }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      E2E_SHARD: ${{ matrix.shard }}
+      E2E_SHARDS: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,4 +90,39 @@ jobs:
           aqua_version: v2.66.7 # renovate: depName=aquaproj/aqua
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - run: task e2e
+      - run: task e2e:up
+      - run: task e2e:test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-report-${{ matrix.shard }}
+          path: bin/e2e-${{ matrix.shard }}/report.json
+          retention-days: 7
+
+  e2e:
+    name: e2e
+    needs: e2e-shard
+    # A required check that is skipped counts as a success, so this job runs
+    # when a shard fails.
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the success of each shard
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.e2e-shard.result }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.7 # renovate: depName=aquaproj/aqua
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-report-*
+          path: bin/reports
+      - name: Check that each test ran and that the pending list is right
+        run: task e2e:check -- bin/reports/*/report.json

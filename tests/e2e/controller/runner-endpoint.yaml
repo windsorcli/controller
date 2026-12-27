@@ -1,0 +1,10 @@
+# Where a runner sends its outcome document. outcome-wrong-sender sends requests
+# to it. {run} is the name of the Run, and {step} is plan or apply.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-runner-endpoint
+  namespace: system-gitops
+data:
+  method: POST
+  url: https://windsor-controller.system-gitops.svc.cluster.local/runs/{run}/{step}/outcome

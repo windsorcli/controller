@@ -7,3 +7,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: registry
+---
+# The target namespace of the Kustomizations in the tests.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps

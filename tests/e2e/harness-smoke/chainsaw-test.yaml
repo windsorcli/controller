@@ -109,6 +109,10 @@ spec:
           bindings:
             - name: artifact
               value: artifact/v1
+            - name: context
+              value: context.yaml
+            - name: secrets
+              value: secrets.yaml
 
     - name: check the handoff
       try:
@@ -560,6 +564,8 @@ spec:
               value: artifact/v1
             - name: context
               value: context-no-sign-in.yaml
+            - name: secrets
+              value: secrets.yaml
 
     - name: pull with no sign-in
       use:

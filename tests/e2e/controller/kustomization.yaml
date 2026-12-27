@@ -1,0 +1,24 @@
+# The one place where the suite installs the controller. The step
+# steps/install-controller.yaml applies this folder and waits for each
+# Deployment in it, so a test does not change when the content does.
+#
+# Add the package of the controller to `resources`, with the images
+# controller:dev and runner-stub:dev, which `task e2e:test` builds and loads. The
+# runner image has the stub at /usr/local/bin/windsor.
+#
+# The controller that this folder installs MUST:
+# - send alerts as alerts.yaml says;
+# - serve the runner at the address in runner-endpoint.yaml;
+# - delete a handoff Secret that no Context names after 10 seconds, as a setting
+#   of the program, so that old-secrets-removed does not wait for one hour;
+# - permit the plan Job to pull the source with the sign-in of its secretName.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  # The tests find the pods of the controller by this label.
+  - pairs:
+      e2e.windsorcli.dev/controller: 'true'
+    includeTemplates: true
+resources:
+  - alerts.yaml
+  - runner-endpoint.yaml

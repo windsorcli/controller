@@ -1,0 +1,22 @@
+# Starts the receiver of the alerts. It writes every request that it gets to the
+# ConfigMap alerts, key requests.json, as a list of {method, path, body, signed}.
+# signed is true when a header has the HMAC of the body with the key in the
+# Secret e2e-alerts, so the controller must be installed first.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: alert-receiver
+spec:
+  try:
+    - apply:
+        file: ../shared/alert-receiver.yaml
+    - command:
+        entrypoint: kubectl
+        args: [rollout, status, deployment/alert-receiver, -n, system-gitops, --timeout=60s]
+        timeout: 70s
+  cleanup:
+    - delete:
+        ref:
+          apiVersion: v1
+          kind: ConfigMap
+          name: alerts

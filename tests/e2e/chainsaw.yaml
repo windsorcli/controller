@@ -23,7 +23,10 @@ spec:
       - events: {}
       - command:
           entrypoint: kubectl
-          args: [describe, 'jobs,pods,contexts.windsorcli.dev,ocirepositories', --namespace, system-gitops]
+          args: [describe, 'jobs,pods,contexts.windsorcli.dev,runs.windsorcli.dev,ocirepositories', --namespace, system-gitops]
       - podLogs:
           selector: e2e.windsorcli.dev/stub
           tail: 50
+      - podLogs:
+          selector: e2e.windsorcli.dev/controller=true
+          tail: 200

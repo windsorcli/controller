@@ -21,16 +21,18 @@ import (
 )
 
 const usage = `Usage:
-  handoff apply --context <file> [--secrets <file>] [--digest <source>=<digest>]...
+  handoff apply --context <file> [--patch <yaml>] [--secrets <file>] [--digest <source>=<digest>]...
   handoff input --name <context> [--namespace <namespace>]
 
-apply writes the Secret and the Context, and prints their names as JSON.
+apply writes the Secret and the Context, and prints their names as JSON. It
+first applies the merge patch of --patch, in YAML or JSON, to the Context in the file.
 input prints the input.json of a Context in the cluster.
 Both use the cluster of the environment variable KUBECONFIG.
 `
 
 type options struct {
 	contextFile, secretsFile string
+	patch                    string
 	digests                  map[string]string
 	namespace, name          string
 }
@@ -51,6 +53,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "apply":
 		command = runApply
 		flags.StringVar(&opts.contextFile, "context", "", "the YAML file of the Context")
+		flags.StringVar(&opts.patch, "patch", "", "a merge patch for the Context, in YAML or JSON")
 		flags.StringVar(&opts.secretsFile, "secrets", "", "the YAML file with the secret values")
 		flags.Func("digest", "set the digest of a source", func(value string) error {
 			name, digest, ok := strings.Cut(value, "=")
@@ -115,7 +118,7 @@ func runApply(ctx context.Context, c client.Client, opts options) (any, error) {
 		return nil, errors.New("apply needs --context")
 	}
 	var want v1alpha1.Context
-	if err := readYAML(opts.contextFile, &want); err != nil {
+	if err := readContext(opts.contextFile, opts.patch, &want); err != nil {
 		return nil, err
 	}
 	if want.APIVersion != v1alpha1.GroupVersion.String() || want.Kind != "Context" {
@@ -140,6 +143,31 @@ func runInput(ctx context.Context, c client.Client, opts options) (any, error) {
 		return nil, errors.New("input needs --name")
 	}
 	return Input(ctx, c, opts.namespace, opts.name)
+}
+
+// readContext refuses a field in the file or the patch that a Context does not
+// have.
+func readContext(path, patch string, want *v1alpha1.Context) error {
+	data, err := os.ReadFile(path) //nolint:gosec // The path is an argument of the command.
+	if err != nil {
+		return err
+	}
+	if patch != "" {
+		var object, change map[string]any
+		if err := yaml.Unmarshal(data, &object); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if err := yaml.Unmarshal([]byte(patch), &change); err != nil {
+			return fmt.Errorf("--patch: %w", err)
+		}
+		if data, err = json.Marshal(contract.MergePatch(object, change)); err != nil {
+			return err
+		}
+	}
+	if err := yaml.UnmarshalStrict(data, want); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
 
 func setDigests(sources []v1alpha1.Source, digests map[string]string) error {

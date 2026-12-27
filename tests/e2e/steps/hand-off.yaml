@@ -1,5 +1,6 @@
 # Pushes an artifact, then writes the handoff that uses its digest: a new
-# Secret, and the Context. Paths are relative to the folder of the test.
+# Secret, and the Context. Paths are relative to the folder of the test. The
+# defaults are the data that most tests share.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: StepTemplate
 metadata:
@@ -8,16 +9,19 @@ spec:
   bindings:
     # The folder with the manifests, and its repository and tag.
     - name: artifact
-      value: artifact
+      value: ../shared/blueprint/v1
     - name: repository
       value: blueprint:v1
     # The source in the Context that gets the digest.
     - name: source
       value: core
     - name: context
-      value: context.yaml
+      value: ../shared/context.yaml
+    # A merge patch for the Context in the file, as YAML text.
+    - name: patch
+      value: '{}'
     - name: secrets
-      value: secrets.yaml
+      value: ../shared/secrets.yaml
   try:
     - command:
         env:
@@ -42,12 +46,14 @@ spec:
         env:
           - name: CONTEXT
             value: ($context)
+          - name: PATCH
+            value: ($patch)
           - name: SECRETS
             value: ($secrets)
           - name: PIN
             value: (join('=', [$source, $digest]))
         entrypoint: handoff
-        args: [apply, --context, $CONTEXT, --secrets, $SECRETS, --digest, $PIN]
+        args: [apply, --context, $CONTEXT, --patch, $PATCH, --secrets, $SECRETS, --digest, $PIN]
   cleanup:
     - delete:
         ref:
