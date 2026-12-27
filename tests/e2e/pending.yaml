@@ -25,7 +25,6 @@
 - git-source-not-checked
 - health-after-run
 - install-from-package
-- job-rights
 - metrics
 - no-secret-in-output
 - plan-unknown-held

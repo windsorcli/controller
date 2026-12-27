@@ -10,7 +10,9 @@ namespaces:
     - {group: windsorcli.dev, resources: [contexts/status], verbs: [patch]}
     - {group: windsorcli.dev, resources: [approvals], verbs: [get, list, watch, delete]}
     - {group: windsorcli.dev, resources: [runs, runs/status], verbs: [get, list, watch, create, patch, delete]}
-    - {group: batch, resources: [jobs], verbs: [get, list, watch, create, delete]}
+    - {group: batch, resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
+    - {group: coordination.k8s.io, resources: [leases], verbs: [create]}
+    - {group: coordination.k8s.io, resources: [leases], names: [windsor-controller], verbs: [get, update]}
     - {resources: [pods], verbs: [get, list, watch]}
     - {resources: [secrets], verbs: [get, list, watch, create, delete]}
     - {resources: [configmaps], verbs: [get, list, create, delete]}
