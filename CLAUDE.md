@@ -15,6 +15,7 @@ composition and the apply, so this repo MUST NOT implement them again.
 | `internal/engine` | The rules and phases of a run |
 | `internal/kube` | The engine's storage and command execution on Kubernetes |
 | `internal/runner` | The program in a run's container |
+| `tests/e2e` | The tests against a cluster, and the stub `windsor` they use |
 
 `internal/engine` and `internal/runner` MUST NOT import a Kubernetes
 package (`k8s.io`, `sigs.k8s.io`, Flux, or another Kubernetes API
@@ -36,6 +37,35 @@ start a local Kubernetes API server, which `task test` downloads. Each
 default and each validation rule MUST have a test there. Tests against a
 cluster are [Chainsaw](https://kyverno.github.io/chainsaw/) tests in
 `tests/e2e`. Do not write shell tests.
+
+### Tests against a cluster
+
+`task e2e` starts a kind cluster with Flux and an OCI registry that needs
+sign-in, runs every Chainsaw test, and removes the cluster. It needs
+Docker. The state, with the kubeconfig of the cluster, is in `bin/e2e`.
+While you write a test, keep the cluster:
+
+- `task e2e:up` starts it.
+- `task e2e:test` builds the stub and runs the tests. Run one test with
+  `task e2e:test -- --include-test-regex 'chainsaw/<name>$'`.
+- `task e2e:down` removes it.
+
+A test is a folder in `tests/e2e` with a `chainsaw-test.yaml`; start from
+`harness-smoke`. The tests run one at a time in the namespace
+`system-gitops`, and each one MUST delete what it makes. A value from
+`outputs` does not reach the next step. Use the steps in `tests/e2e/steps`:
+`hand-off.yaml` pushes an artifact and writes the Secret and the `Context`,
+and `run-stub.yaml` runs the stub in a Job and puts its outcome document in
+the ConfigMap `<job>-outcome`.
+
+The stub `windsor` does what the script in the ConfigMap
+`windsor-stub-<context name>`, key `script.yaml`, tells it. The type
+`Script` in `tests/e2e/internal/stub/script.go` has the fields, and
+`testdata` next to it has examples. The stub reads the ConfigMap from the
+cluster, so a test controls a Job that the controller makes by writing that
+ConfigMap before the run. With no ConfigMap, the stub fails with the error
+class `Internal`. A new test needs only a script; change the stub only when
+the outcome contract changes.
 
 ## Commits and pull requests
 

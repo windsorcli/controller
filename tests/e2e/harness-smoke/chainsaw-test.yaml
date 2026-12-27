@@ -1,0 +1,592 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: harness-smoke
+spec:
+  description: >-
+    A test pushes an artifact, writes a handoff, runs the stub in a Job, and
+    reads its outcome.
+  steps:
+    - name: refuse a push and a pull without sign-in
+      try:
+        - command:
+            env: &no-sign-in
+              # This folder has no config.json.
+              - name: DOCKER_CONFIG
+                value: .
+            entrypoint: flux
+            args: [push, artifact, 'oci://$E2E_REGISTRY/no-sign-in:v1', --path=artifact/v1, --source=e2e, --revision=v1]
+            check:
+              ($error != null): true
+              (contains($stderr, '401 Unauthorized')): true
+        - command:
+            entrypoint: flux
+            args: [push, artifact, 'oci://$E2E_REGISTRY/sign-in:v1', --path=artifact/v1, --source=e2e, --revision=v1]
+        - command:
+            env: *no-sign-in
+            entrypoint: flux
+            args: [pull, artifact, 'oci://$E2E_REGISTRY/sign-in:v1', --output=.]
+            check:
+              ($error != null): true
+              (contains($stderr, 'UNAUTHORIZED') || contains($stderr, '401 Unauthorized')): true
+
+    - name: pull with Flux
+      try:
+        - apply:
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: smoke-sign-in
+              spec:
+                url: oci://registry.registry.svc.cluster.local:5000/sign-in
+                insecure: true
+                interval: 1h
+                ref:
+                  tag: v1
+                secretRef:
+                  name: registry
+        - apply:
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: smoke-no-sign-in
+              spec:
+                url: oci://registry.registry.svc.cluster.local:5000/sign-in
+                insecure: true
+                interval: 1h
+                ref:
+                  tag: v1
+        - assert:
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: smoke-sign-in
+              status:
+                (conditions[?type == 'Ready'].status): ['True']
+        - assert:
+            resource:
+              apiVersion: source.toolkit.fluxcd.io/v1
+              kind: OCIRepository
+              metadata:
+                name: smoke-no-sign-in
+              status:
+                (conditions[?type == 'Ready'] | [0]):
+                  status: 'False'
+                  (contains(message, 'UNAUTHORIZED') || contains(message, '401 Unauthorized')): true
+
+    - name: give the stub its rights
+      try:
+        - apply:
+            file: rbac.yaml
+      cleanup:
+        # The apply writes these.
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: ConfigMap
+              name: app-settings
+              namespace: default
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: ConfigMap
+              name: app-old
+              namespace: default
+        - delete:
+            ref:
+              apiVersion: v1
+              kind: Secret
+              name: app-token
+              namespace: default
+
+    - name: hand off
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: artifact/v1
+
+    - name: check the handoff
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+                generation: 1
+              spec:
+                id: smoke1
+                secretRef:
+                  name: smoke-secrets-1
+                blueprint:
+                  (sources[0]):
+                    name: core
+                    (starts_with(digest, 'sha256:')): true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-1
+                labels:
+                  windsorcli.dev/handoff: 'true'
+              immutable: true
+
+    - name: plan
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-plan-1
+            - name: serviceAccount
+              value: stub-plan
+            - name: script
+              value: &first |
+                cluster:
+                  writeSecrets: true
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: app-settings, namespace: default}
+                      data: {size: small}
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: app-old, namespace: default}
+                plan:
+                  wait: 5s
+
+    - name: check the plan
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-plan-1-outcome
+              data:
+                (json_parse("outcome.json")):
+                  schemaVersion: 1
+                  command: plan
+                  context:
+                    name: smoke
+                    id: smoke1
+                  result: Succeeded
+                  (starts_with(planDigest, 'sha256:')): true
+                  (sources[0].name): core
+                  counts:
+                    create: 3
+                    change: 0
+                    delete: 0
+                    unknown: 0
+                  (regex_match('^([5-9]|[1-9][0-9])s$', time_diff(startedAt, finishedAt))): true
+        - error:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: app-settings
+                namespace: default
+
+    - name: apply
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-apply-1
+            - name: serviceAccount
+              value: stub-apply
+            - name: command
+              value: apply
+            - name: planJob
+              value: smoke-plan-1
+            - name: script
+              value: *first
+
+    - name: check the apply
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-apply-1-outcome
+              data:
+                (json_parse("outcome.json")):
+                  command: apply
+                  result: Succeeded
+                  clusterChanged: true
+                  (changes[?applied] | length(@)): 3
+                  (kustomizations[?name == 'app'].health.ready | [0]): 'True'
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: app-settings
+                namespace: default
+              data:
+                size: small
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: default
+              (base64_decode(data.token)): example-1
+
+    - name: hand off a second time
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: artifact/v2
+            - name: repository
+              value: blueprint:v2
+            - name: context
+              value: context-v2.yaml
+            - name: secrets
+              value: secrets-v2.yaml
+
+    - name: check the second handoff
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+                generation: 2
+              spec:
+                secretRef:
+                  name: smoke-secrets-2
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-2
+              immutable: true
+
+    - name: plan the second handoff
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-plan-2
+            - name: serviceAccount
+              value: stub-plan
+            - name: script
+              value: &second |
+                cluster:
+                  writeSecrets: true
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: app-settings, namespace: default}
+                      data: {size: large}
+                  removed:
+                    - {apiVersion: v1, kind: ConfigMap, name: app-old, namespace: default}
+
+    - name: check the second plan
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-plan-2-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Succeeded
+                  counts:
+                    create: 0
+                    change: 2
+                    delete: 1
+                    unknown: 0
+
+    - name: refuse a plan of another input
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-apply-old
+            - name: serviceAccount
+              value: stub-apply
+            - name: command
+              value: apply
+            - name: planJob
+              value: smoke-plan-1
+            - name: exitCode
+              value: 1
+            - name: reason
+              value: Error
+            - name: script
+              value: *second
+
+    - name: check the refused apply
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-apply-old-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Failed
+                  clusterChanged: false
+                  error:
+                    class: PlanDiffers
+
+    - name: apply the second handoff
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-apply-2
+            - name: serviceAccount
+              value: stub-apply
+            - name: command
+              value: apply
+            - name: planJob
+              value: smoke-plan-2
+            - name: script
+              value: *second
+
+    - name: check the second apply
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-apply-2-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Succeeded
+                  clusterChanged: true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: app-settings
+                namespace: default
+              data:
+                size: large
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: default
+              (base64_decode(data.token)): example-2
+        - error:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: app-old
+                namespace: default
+
+    - name: plan with a Kustomization that is not ready
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-not-ready
+            - name: serviceAccount
+              value: stub-plan
+            - name: script
+              value: &unhealthy |
+                cluster:
+                  kustomizations:
+                    - name: app
+                      health: {ready: 'False', reason: HealthCheckFailed}
+                plan:
+                  skipPull: true
+
+    - name: apply with a Kustomization that is not ready
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-not-ready-apply
+            - name: serviceAccount
+              value: stub-apply
+            - name: command
+              value: apply
+            - name: planJob
+              value: smoke-not-ready
+            - name: exitCode
+              value: 1
+            - name: reason
+              value: Error
+            - name: script
+              value: *unhealthy
+
+    - name: check the failed apply
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-not-ready-apply-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Failed
+                  error:
+                    class: NotReady
+
+    - name: fail with a chosen error
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-error
+            - name: serviceAccount
+              value: stub-plan
+            - name: exitCode
+              value: 1
+            - name: reason
+              value: Error
+            - name: script
+              value: |
+                plan:
+                  error:
+                    class: ClusterUnavailable
+                    message: The API server did not answer.
+
+    - name: check the chosen error
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-error-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Failed
+                  error:
+                    class: ClusterUnavailable
+                    message: The API server did not answer.
+                  (planDigest == null): true
+                  (changes == null): true
+
+    - name: exit without a document
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-no-document
+            - name: serviceAccount
+              value: stub-plan
+            - name: exitCode
+              value: 1
+            - name: reason
+              value: Error
+            - name: script
+              value: |
+                plan:
+                  exitWithoutDocument: true
+
+    - name: check that there is no document
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-no-document-outcome
+              data:
+                (trim_space("outcome.json")): 'null'
+
+    - name: use too much memory
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-out-of-memory
+            - name: serviceAccount
+              value: stub-plan
+            - name: memory
+              value: 64Mi
+            - name: exitCode
+              value: 137
+            - name: reason
+              value: OOMKilled
+            - name: script
+              value: |
+                plan:
+                  useMemory: true
+
+    - name: check that the killed stub left no document
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-out-of-memory-outcome
+              data:
+                (trim_space("outcome.json")): 'null'
+
+    - name: hand off a source with no sign-in
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: artifact
+              value: artifact/v1
+            - name: context
+              value: context-no-sign-in.yaml
+
+    - name: pull with no sign-in
+      use:
+        template: ../steps/run-stub.yaml
+        with:
+          bindings:
+            - name: job
+              value: smoke-no-sign-in
+            - name: serviceAccount
+              value: stub-plan
+            - name: exitCode
+              value: 1
+            - name: reason
+              value: Error
+            - name: script
+              value: '{}'
+
+    - name: check that the registry refused the pull
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: smoke-no-sign-in-outcome
+              data:
+                (json_parse("outcome.json")):
+                  result: Failed
+                  error:
+                    class: RegistryDenied

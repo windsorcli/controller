@@ -1,0 +1,29 @@
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: e2e
+spec:
+  # The tests share the namespace of Flux, and a cluster has one Context.
+  namespace:
+    name: system-gitops
+  execution:
+    parallel: 1
+  # The cleanup waits for the pods of a Job, so the next run cannot find them.
+  deletion:
+    propagation: Foreground
+  timeouts:
+    apply: 30s
+    assert: 2m
+    cleanup: 1m
+    delete: 1m
+    error: 30s
+    exec: 1m
+  error:
+    catch:
+      - events: {}
+      - command:
+          entrypoint: kubectl
+          args: [describe, 'jobs,pods,contexts.windsorcli.dev,ocirepositories', --namespace, system-gitops]
+      - podLogs:
+          selector: e2e.windsorcli.dev/stub
+          tail: 50

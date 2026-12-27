@@ -1,0 +1,184 @@
+# Runs the stub in a Job on the live Context, and checks how its container
+# ended. The outcome document goes to the ConfigMap <job>-outcome, key
+# outcome.json. The document is null when the stub wrote none.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: run-stub
+spec:
+  bindings:
+    - name: job
+      value: stub
+    - name: context
+      value: smoke
+    # What the stub does. internal/stub/script.go has the fields.
+    - name: script
+      value: '{}'
+    # plan or apply.
+    - name: command
+      value: plan
+    # The Job whose outcome is the plan of an apply.
+    - name: planJob
+      value: none
+    - name: serviceAccount
+      value: windsor-stub
+    - name: memory
+      value: 128Mi
+    # The end of the container. Exit code 1 has the reason Error.
+    - name: exitCode
+      value: 0
+    - name: reason
+      value: Completed
+  try:
+    - apply:
+        resource:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: (join('-', ['windsor-stub', $context]))
+          data:
+            script.yaml: ($script)
+    - command:
+        env:
+          - name: CONTEXT
+            value: ($context)
+        entrypoint: handoff
+        args: [input, --name, $CONTEXT]
+        skipLogOutput: true
+        outputs:
+          - name: input
+            value: ($stdout)
+    - command:
+        env:
+          - name: CONTEXT
+            value: ($context)
+        entrypoint: kubectl
+        args: [get, contexts.windsorcli.dev, $CONTEXT, --namespace=$NAMESPACE, '--output=jsonpath={.spec.secretRef.name}']
+        outputs:
+          - name: secret
+            value: ($stdout)
+    - create:
+        resource:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: (join('-', [$job, 'input']))
+          data:
+            input.json: ($input)
+            kubeconfig: |
+              apiVersion: v1
+              kind: Config
+              clusters:
+                - name: cluster
+                  cluster:
+                    server: https://kubernetes.default.svc
+                    certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              users:
+                - name: job
+                  user:
+                    tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              contexts:
+                - name: job
+                  context:
+                    cluster: cluster
+                    user: job
+              current-context: job
+    - create:
+        resource:
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: ($job)
+          spec:
+            backoffLimit: 0
+            template:
+              metadata:
+                labels:
+                  e2e.windsorcli.dev/stub: ($job)
+              spec:
+                serviceAccountName: ($serviceAccount)
+                restartPolicy: Never
+                # Kubernetes stops this sidecar after the stub ends, also when
+                # the kernel killed the stub.
+                initContainers:
+                  - name: outcome
+                    image: windsor-stub:dev
+                    imagePullPolicy: Never
+                    restartPolicy: Always
+                    command: [outcome, /outcome/outcome.json]
+                    volumeMounts:
+                      - name: outcome
+                        mountPath: /outcome
+                        readOnly: true
+                containers:
+                  - name: windsor
+                    image: windsor-stub:dev
+                    imagePullPolicy: Never
+                    args: ($command == 'apply' && `["apply","kustomize","--from","/input","--plan","/plan/outcome.json","--outcome","/outcome/outcome.json"]` || `["plan","kustomize","--from","/input","--outcome","/outcome/outcome.json"]`)
+                    resources:
+                      limits:
+                        memory: ($memory)
+                    volumeMounts:
+                      - name: input
+                        mountPath: /input
+                        readOnly: true
+                      - name: plan
+                        mountPath: /plan
+                        readOnly: true
+                      - name: outcome
+                        mountPath: /outcome
+                volumes:
+                  - name: input
+                    projected:
+                      sources:
+                        - configMap:
+                            name: (join('-', [$job, 'input']))
+                        - secret:
+                            name: ($secret || 'none')
+                            optional: ($secret == '')
+                  - name: plan
+                    configMap:
+                      name: (join('-', [$planJob, 'outcome']))
+                      optional: ($command == 'plan')
+                  - name: outcome
+                    emptyDir: {}
+    - assert:
+        resource:
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            name: ($job)
+          status:
+            (conditions[?type == 'Complete' || type == 'Failed'].status): ['True']
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            labels:
+              e2e.windsorcli.dev/stub: ($job)
+          status:
+            (containerStatuses[?name == 'windsor'].state.terminated | [0]):
+              exitCode: ($exitCode)
+              reason: ($reason)
+    - command:
+        env:
+          - name: JOB
+            value: ($job)
+        entrypoint: kubectl
+        args: [logs, job/$JOB, --container=outcome, --namespace=$NAMESPACE]
+        check:
+          ($error == null): true
+          # A command that succeeds leaves a document.
+          ($exitCode != `0` || starts_with($stdout, '{')): true
+        outputs:
+          - name: outcome
+            value: ($stdout)
+    - create:
+        resource:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: (join('-', [$job, 'outcome']))
+          data:
+            outcome.json: ($outcome)

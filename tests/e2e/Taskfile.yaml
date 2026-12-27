@@ -1,0 +1,63 @@
+version: '3'
+
+vars:
+  E2E_DIR: '{{.ROOT_DIR}}/bin/e2e'
+  # The name has a hash of the path of the checkout, so two worktrees can each
+  # have a cluster.
+  E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}'
+  E2E_KUBECONFIG: '{{.E2E_DIR}}/kubeconfig'
+
+tasks:
+  default:
+    desc: Start a cluster, run the end-to-end tests, and remove the cluster
+    preconditions:
+      - sh: '! kind get clusters --quiet | grep -qx "{{.E2E_CLUSTER}}"'
+        msg: The cluster {{.E2E_CLUSTER}} exists. Run 'task e2e:test' to use it, or 'task e2e:down' to remove it.
+    cmds:
+      - defer: { task: down }
+      - task: up
+      - task: test
+
+  up:
+    desc: Start a kind cluster with Flux and an OCI registry
+    # Task ignores a `set` at the top of an included Taskfile.
+    set: [pipefail]
+    cmds:
+      - mkdir -p "{{.E2E_DIR}}"
+      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/registry-auth
+      - kind create cluster --name "{{.E2E_CLUSTER}}" --config tests/e2e/cluster/kind.yaml --kubeconfig "{{.E2E_KUBECONFIG}}" --wait 3m
+      - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f tests/e2e/cluster/namespaces.yaml -f config/crd
+      - |
+        host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
+        "{{.E2E_DIR}}/registry-auth" --host "localhost:${host##*:}" --docker-config "{{.E2E_DIR}}/docker" |
+          kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f -
+      - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f tests/e2e/cluster/registry.yaml
+      - aqua exec -- flux --kubeconfig "{{.E2E_KUBECONFIG}}" install --namespace=system-gitops --components=source-controller,kustomize-controller
+      - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" --namespace registry rollout status deployment/registry --timeout 3m
+
+  test:
+    desc: Run the end-to-end tests in the cluster. Pass arguments to Chainsaw after --
+    set: [pipefail]
+    cmds:
+      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff
+      - docker build --file tests/e2e/Dockerfile --tag windsor-stub:dev .
+      - kind load docker-image windsor-stub:dev --name "{{.E2E_CLUSTER}}"
+      - |
+        host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
+        PATH="{{.E2E_DIR}}:$(aqua root-dir)/bin:$PATH" \
+        KUBECONFIG="{{.E2E_KUBECONFIG}}" \
+        DOCKER_CONFIG="{{.E2E_DIR}}/docker" \
+        E2E_REGISTRY="localhost:${host##*:}" \
+        chainsaw test --config tests/e2e/chainsaw.yaml tests/e2e {{.CLI_ARGS}} | tee "{{.E2E_DIR}}/test.log"
+      # Chainsaw succeeds when its arguments match no test.
+      - |
+        if ! grep -q '^- Passed *tests [1-9]' "{{.E2E_DIR}}/test.log"; then
+          echo "No test ran. Check the arguments after --."
+          exit 1
+        fi
+
+  down:
+    desc: Remove the cluster of the end-to-end tests
+    cmds:
+      - kind delete cluster --name "{{.E2E_CLUSTER}}" --kubeconfig "{{.E2E_KUBECONFIG}}"
+      - rm -rf "{{.E2E_DIR}}"

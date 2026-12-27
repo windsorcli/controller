@@ -1,0 +1,11 @@
+cluster:
+  changes:
+    - {action: change, by: windsor, group: source.toolkit.fluxcd.io, kind: OCIRepository, namespace: system-gitops, name: core}
+  kustomizations:
+    - name: ingress
+      inventoryDigest: sha256:62263a15614b2f504e46e799fc96f69e320f61c0be9be8a9b9930f4dc5d8f22d
+    - name: system-db
+      deletes: {status: unknown, reason: BuildFailed}
+      inventoryDigest: sha256:366611a7493abc860f3290ba980ccbdb78d4a257e1e14759776925cf666b4b02
+plan:
+  skipPull: true
