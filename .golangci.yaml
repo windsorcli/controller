@@ -10,12 +10,14 @@ linters:
   settings:
     depguard:
       rules:
-        # These packages hold the rules of a run and the program in its
-        # container. Both MUST build for a host with no Kubernetes API.
+        # These packages hold the rules of a run, the program in its container,
+        # and the protocol between the two. They MUST build for a host with no
+        # Kubernetes API.
         no-kubernetes:
           list-mode: lax
           files:
             - "**/internal/engine/**"
+            - "**/internal/exchange/**"
             - "**/internal/runner/**"
           deny:
             - pkg: k8s.io
@@ -44,12 +46,15 @@ linters:
             - "!**/internal/engine/memory/**"
             - "!**/internal/engine/local/**"
             - "!**/internal/engine/enginetest/**"
+            - "!**/internal/runner/runnertest/**"
           deny:
             - pkg: github.com/windsorcli/controller/internal/engine/memory
               desc: only a test may import this package
             - pkg: github.com/windsorcli/controller/internal/engine/local
               desc: only a test may import this package
             - pkg: github.com/windsorcli/controller/internal/engine/enginetest
+              desc: only a test may import this package
+            - pkg: github.com/windsorcli/controller/internal/runner/runnertest
               desc: only a test may import this package
 
 formatters:

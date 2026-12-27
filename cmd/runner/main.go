@@ -5,9 +5,9 @@ package main
 import (
 	"os"
 
-	"github.com/windsorcli/controller/internal/buildinfo"
+	"github.com/windsorcli/controller/internal/runner"
 )
 
 func main() {
-	os.Exit(buildinfo.Run("runner", os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Main(os.Args[1:], os.Stdout, os.Stderr))
 }
