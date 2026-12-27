@@ -1,0 +1,11 @@
+cluster:
+  changes:
+    - {action: create, by: windsor, kind: ConfigMap, namespace: system-gitops, name: values-ingress}
+    - {action: create, by: windsor, group: kustomize.toolkit.fluxcd.io, kind: Kustomization, namespace: system-gitops, name: ingress}
+    - {action: change, by: windsor, group: source.toolkit.fluxcd.io, kind: OCIRepository, namespace: system-gitops, name: core}
+    - {action: delete, by: flux, kind: PersistentVolumeClaim, namespace: system-db, name: postgres-1, kustomization: system-db}
+  kustomizations:
+    - name: system-db
+      inventoryDigest: sha256:366611a7493abc860f3290ba980ccbdb78d4a257e1e14759776925cf666b4b02
+plan:
+  skipPull: true
