@@ -13,6 +13,10 @@ import (
 // secrets.json.
 const SchemaVersion = 1
 
+// WindsorVersion is the version of windsor that the stub and the handoff
+// command report.
+const WindsorVersion = "v0.0.0-stub"
+
 // DefaultNamespace is the namespace of Flux when input.json gives none.
 const DefaultNamespace = "system-gitops"
 

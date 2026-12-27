@@ -22,9 +22,6 @@ import (
 	"github.com/windsorcli/controller/tests/e2e/internal/contract"
 )
 
-// Version is the windsorVersion of each document.
-const Version = "v0.0.0-stub"
-
 // errNoDocument ends the command with no document.
 var errNoDocument = errors.New("the script asks for no document")
 
@@ -456,7 +453,7 @@ func (r *run) writeChanges(ctx context.Context, res *result) error {
 // finish writes the document for the result err. It changes the exit code when
 // the document has another result.
 func (r *run) finish(ctx context.Context, err error, started time.Time, code *int) error {
-	r.doc.SchemaVersion, r.doc.WindsorVersion = contract.SchemaVersion, Version
+	r.doc.SchemaVersion, r.doc.WindsorVersion = contract.SchemaVersion, contract.WindsorVersion
 	r.doc.StartedAt = started.UTC().Format(time.RFC3339)
 	r.doc.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	r.doc.Result = contract.ResultSucceeded
@@ -482,7 +479,7 @@ func (r *run) finish(ctx context.Context, err error, started time.Time, code *in
 	if invalid := contract.Validate(data); invalid != nil {
 		*code = 1
 		r.doc = contract.Document{
-			SchemaVersion: contract.SchemaVersion, WindsorVersion: Version, Command: r.doc.Command,
+			SchemaVersion: contract.SchemaVersion, WindsorVersion: contract.WindsorVersion, Command: r.doc.Command,
 			StartedAt: r.doc.StartedAt, FinishedAt: r.doc.FinishedAt, ClusterChanged: r.doc.ClusterChanged,
 		}
 		r.setError(ctx, fail(contract.Internal, "stub script: the document is not valid: %v", invalid))
