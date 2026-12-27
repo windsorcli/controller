@@ -6,6 +6,9 @@
     "docker:pinDigests"
   ],
   "labels": ["dependencies"],
+  "kubernetes": {
+    "managerFilePatterns": ["/^tests/e2e/cluster/.+\\.yaml$/"]
+  },
   "customManagers": [
     {
       "customType": "regex",
