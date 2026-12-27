@@ -1,0 +1,42 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - gosec
+    - misspell
+    - revive
+  settings:
+    depguard:
+      rules:
+        # These packages hold the rules of a run and the program in its
+        # container. Both MUST build for a host with no Kubernetes API.
+        no-kubernetes:
+          list-mode: lax
+          files:
+            - "**/internal/engine/**"
+            - "**/internal/runner/**"
+          deny:
+            - pkg: k8s.io
+              desc: this package must not import Kubernetes
+            - pkg: sigs.k8s.io
+              desc: this package must not import Kubernetes
+            - pkg: github.com/fluxcd
+              desc: this package must not import a Kubernetes API
+            - pkg: github.com/controlplaneio-fluxcd
+              desc: this package must not import a Kubernetes API
+            - pkg: github.com/cert-manager
+              desc: this package must not import a Kubernetes API
+            - pkg: github.com/prometheus-operator
+              desc: this package must not import a Kubernetes API
+            - pkg: github.com/windsorcli/controller/internal/kube
+              desc: the Kubernetes adapters depend on this package, not the reverse
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  uniq-by-line: false
