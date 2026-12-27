@@ -1,0 +1,127 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: windsor-controller
+rules:
+  - apiGroups: [windsorcli.dev]
+    resources: [contexts]
+    verbs: [get, list, watch]
+  - apiGroups: [windsorcli.dev]
+    resources: [runs]
+    verbs: [get, list, watch, create]
+  - apiGroups: [windsorcli.dev]
+    resources: [contexts/status, runs/status]
+    verbs: [patch]
+  # The controller stops a Job with a patch of spec.suspend.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, patch]
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [get, list, watch]
+  # A Context names its handoff Secret, so the controller never lists Secrets.
+  - apiGroups: ['']
+    resources: [configmaps, secrets]
+    verbs: [get, create]
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [windsor-controller-ca]
+    verbs: [delete]
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [windsor-controller-tls]
+    verbs: [delete]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [windsor-controller]
+    verbs: [get, update, patch]
+  - apiGroups: ['', events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: windsor-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: windsor-controller
+subjects:
+  - kind: ServiceAccount
+    name: windsor-controller
+    namespace: system-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: windsor-controller
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: windsor-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: windsor-controller
+subjects:
+  - kind: ServiceAccount
+    name: windsor-controller
+    namespace: system-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: windsor-plan
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: windsor-plan
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: windsor-plan
+subjects:
+  - kind: ServiceAccount
+    name: windsor-plan
+    namespace: system-gitops
+---
+# The API server answers a patch with the complete object, so the right to patch
+# a Secret is also a way to read a Secret whose name is known.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: windsor-apply
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    verbs: [get, create, patch]
+  - apiGroups: ['']
+    resources: [secrets]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: windsor-apply
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: windsor-apply
+subjects:
+  - kind: ServiceAccount
+    name: windsor-apply
+    namespace: system-gitops

@@ -1,0 +1,12 @@
+# The Jobs reach the runner endpoint here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: windsor-controller
+spec:
+  selector:
+    app.kubernetes.io/name: windsor-controller
+  ports:
+    - name: endpoint
+      port: 443
+      targetPort: endpoint

@@ -1,0 +1,11 @@
+# The controller without its CRDs, which are in config/crd. An installation sets
+# the namespace of Flux, the image `controller`, and the variable RUNNER_IMAGE of
+# the Deployment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: system-gitops
+resources:
+  - accounts.yaml
+  - rights.yaml
+  - deployment.yaml
+  - service.yaml

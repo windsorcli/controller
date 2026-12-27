@@ -11,6 +11,7 @@ composition and the apply, so this repo MUST NOT implement them again.
 |---|---|
 | `api/v1alpha1` | The Go types of `Context`, `Run`, and `Approval` |
 | `config/crd` | The CRDs, generated from the Go types |
+| `config/controller` | The manifests that install the controller, without the CRDs |
 | `cmd/controller`, `cmd/runner` | The two programs, one image each |
 | `internal/engine` | The rules and phases of a run |
 | `internal/engine/enginetest` | The contract tests for a `Store` and a `Runner` |
@@ -107,10 +108,9 @@ CI runs the suite in five shards, each with its own cluster, and the job
 `E2E_SHARDS=5 E2E_SHARD=0`.
 
 The folder `tests/e2e/controller` is the one place that installs the
-controller. Its `kustomization.yaml` says what the installed controller
-MUST do. Each test that needs the controller starts with the step
-`steps/install-controller.yaml`, so add the package to that folder and
-leave the tests as they are.
+controller. Its `kustomization.yaml` takes `config/controller`, sets the
+images, and says what the installed controller MUST do. Each test that
+needs the controller starts with the step `steps/install-controller.yaml`.
 
 The tests with the prefix `real-` run a released `windsor`, whose path
 is in `E2E_WINDSOR`. They fail in their first step, and stay in the pending
