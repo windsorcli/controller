@@ -14,6 +14,9 @@ const (
 	// ConditionConflict is True on a Context that does not run, because the
 	// cluster has an older one.
 	ConditionConflict = "Conflict"
+	// ConditionSuspended is True while spec.suspend is true, and False after that
+	// until a new handoff applied. No drift check repairs a Context that has it.
+	ConditionSuspended = "Suspended"
 )
 
 // The condition reasons that this API fixes.

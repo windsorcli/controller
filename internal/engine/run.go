@@ -40,10 +40,10 @@ func (r *Run) command(kind CommandKind) *CommandStatus {
 	return nil
 }
 
-// sameAs is true when a run with the spec would have the same input. The names
+// SameAs is true when a run with the spec would have the same input. The names
 // of earlier Secrets are not part of the comparison, because the engine adds
 // them.
-func (i RunInput) sameAs(s ContextSpec) bool {
+func (i RunInput) SameAs(s ContextSpec) bool {
 	secret := ""
 	if i.Secret != nil {
 		secret = i.Secret.Name
