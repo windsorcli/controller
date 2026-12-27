@@ -11,7 +11,10 @@
 # - serve the runner at the address in runner-endpoint.yaml;
 # - delete a handoff Secret that no Context names after 10 seconds, as a setting
 #   of the program, so that old-secrets-removed does not wait for one hour;
-# - permit the plan Job to pull the source with the sign-in of its secretName.
+# - permit the plan Job to pull the source with the sign-in of its secretName;
+# - check approvedBy on the creation of an Approval only. A policy that also
+#   checks an update refuses the garbage collector, and the deletion of the
+#   Approval in the cleanup of a test then ends in a timeout.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 labels:
