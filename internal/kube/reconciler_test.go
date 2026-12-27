@@ -164,6 +164,31 @@ func TestContextIsApplied(t *testing.T) {
 	}
 }
 
+func TestSuspendedInputIsNotReady(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t)
+	c.handOff("prod")
+	got := c.until("prod", "became ready", ready(metav1.ConditionTrue))
+
+	got.Spec.Prune = !got.Spec.Prune
+	got.Spec.Suspend = true
+	if err := k8s.Update(c.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = c.until("prod", "stopped being ready", ready(metav1.ConditionFalse))
+	c.wantCondition(got, v1alpha1.ConditionReady, metav1.ConditionFalse, engine.ReasonSuspended)
+
+	got.Spec.Suspend = false
+	if err := k8s.Update(c.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = c.until("prod", "waited for a handoff", func(got *v1alpha1.Context) bool {
+		return got.Status.ObservedGeneration == got.Generation
+	})
+	c.wantCondition(got, v1alpha1.ConditionSuspended, metav1.ConditionFalse, engine.ReasonAwaitingHandoff)
+	c.wantCondition(got, v1alpha1.ConditionReady, metav1.ConditionFalse, engine.ReasonSuspended)
+}
+
 func TestPlanFailure(t *testing.T) {
 	t.Parallel()
 	c := newCluster(t)
