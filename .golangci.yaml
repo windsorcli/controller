@@ -34,6 +34,23 @@ linters:
               desc: the API types import Kubernetes
             - pkg: github.com/windsorcli/controller/internal/kube
               desc: the Kubernetes adapters depend on this package, not the reverse
+        # The test adapters and the contract tests MUST NOT get into the
+        # controller or the runner image.
+        test-only:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/engine/memory/**"
+            - "!**/internal/engine/local/**"
+            - "!**/internal/engine/enginetest/**"
+          deny:
+            - pkg: github.com/windsorcli/controller/internal/engine/memory
+              desc: only a test may import this package
+            - pkg: github.com/windsorcli/controller/internal/engine/local
+              desc: only a test may import this package
+            - pkg: github.com/windsorcli/controller/internal/engine/enginetest
+              desc: only a test may import this package
 
 formatters:
   enable:
