@@ -1,0 +1,20 @@
+# The data of the tests with a name that starts with real-. No released version
+# of core has the value controller.enabled yet. Before a real- test leaves the
+# list of pending tests, set the two versions to releases that have it, and in
+# which an upgrade changes a Kustomization with force.
+core:
+  from: oci://ghcr.io/windsorcli/core:v0.9.1
+  to: oci://ghcr.io/windsorcli/core:v0.9.2
+set:
+  - workstation.runtime=docker
+  - controller.enabled=true
+  - controller.drift.action=Report
+  # core gives the CSI driver a Kustomization with force when a node has no
+  # local storage.
+  - cluster.workers.local_storage=false
+  # The database addon installs a HelmRelease.
+  - database.postgres.enabled=true
+# Values that add a Kustomization to the context.
+change:
+  - demo.enabled=true
+  - demo.resources.static=true

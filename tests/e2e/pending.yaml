@@ -39,6 +39,12 @@
 - plan-out-of-memory
 - plan-too-large
 - plan-unknown-held
+- real-bootstrap
+- real-destroy
+- real-disconnect
+- real-held-delete
+- real-one-writer
+- real-upgrade
 - registry-down
 - registry-sign-in
 - runner-double-start

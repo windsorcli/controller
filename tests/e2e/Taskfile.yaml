@@ -43,7 +43,7 @@ tasks:
   test:
     desc: Run the end-to-end tests in the cluster. Pass arguments to Chainsaw after --
     cmds:
-      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff ./tests/e2e/cmd/probe ./tests/e2e/cmd/suite
+      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff ./tests/e2e/cmd/probe ./tests/e2e/cmd/real ./tests/e2e/cmd/suite
       - docker build --target controller --tag controller:dev .
       - docker build --target runner --tag runner:dev .
       - docker build --file tests/e2e/Dockerfile --target stub --tag windsor-stub:dev .
