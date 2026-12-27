@@ -71,6 +71,11 @@ func summary(c *v1alpha1.Context, run *v1alpha1.Run, result engine.Result, failu
 			set(v1alpha1.ConditionReady, metav1.ConditionUnknown, reason, message)
 		}
 	case engine.PhaseApplied:
+		if unapplied(c, run) {
+			set(v1alpha1.ConditionReady, metav1.ConditionFalse, engine.ReasonSuspended,
+				fmt.Sprintf("the input of this generation did not apply, and run %s applied an earlier one", run.Name))
+			break
+		}
 		set(v1alpha1.ConditionReady, metav1.ConditionTrue, reason, message)
 	case engine.PhaseHeld, engine.PhaseFailed:
 		set(v1alpha1.ConditionReady, metav1.ConditionFalse, reason, message)
@@ -85,6 +90,18 @@ func summary(c *v1alpha1.Context, run *v1alpha1.Run, result engine.Result, failu
 		remove(v1alpha1.ConditionReconciling)
 	}
 	return status
+}
+
+// unapplied is true when the engine acted on the present generation of the
+// context and the run has another input. Only a suspension leaves a context in
+// that state: without one, a new input has a run of its own.
+func unapplied(c *v1alpha1.Context, run *v1alpha1.Run) bool {
+	if c.Status.ObservedGeneration != c.Generation {
+		return false
+	}
+	current, contextErr := contextToEngine(c)
+	applied, runErr := runToEngine(run)
+	return contextErr != nil || runErr != nil || !applied.Spec.Input.SameAs(current.Spec)
 }
 
 func setter(status *v1alpha1.ContextStatus, generation int64) func(kind string, value metav1.ConditionStatus, reason, message string) {

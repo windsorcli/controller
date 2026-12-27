@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 )
 
@@ -138,6 +139,12 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 		return nil, fmt.Errorf("read the context: %w", err)
 	}
 
+	// The status of a suspended context follows its spec while an apply runs.
+	if exists && c.Spec.Suspend {
+		if changed, err := e.recordSuspended(ctx, c, runs); changed || err != nil {
+			return nil, err
+		}
+	}
 	// An apply that began continues, whatever happened to the context.
 	for _, r := range runs {
 		if r.Status.Phase == PhaseApplying {
@@ -155,14 +162,20 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 	if current != nil && current.Status.Phase == PhaseApplied && (c.Status.LastApplied == nil || c.Status.LastApplied.Run != current.Name) {
 		return nil, e.recordApplied(ctx, c, *current)
 	}
-	if paused(c) {
-		return &Result{}, nil
+	if c.Spec.Suspend {
+		return e.endRuns(ctx, runs)
 	}
 	if current == nil && c.Status.CurrentRun != "" {
 		// Somebody deleted the current run. Its apply can still change the cluster.
 		if result, err := e.watchMissing(ctx, c.Status.CurrentRun); result != nil || err != nil {
 			return result, err
 		}
+	}
+	if waitsForHandoff(c) {
+		if result, rests, err := e.awaitHandoff(ctx, c); rests || err != nil {
+			return result, err
+		}
+		return nil, e.observe(ctx, c, current, runs)
 	}
 	if c.Generation != c.Status.ObservedGeneration || c.Status.CurrentRun == "" {
 		return nil, e.observe(ctx, c, current, runs)
@@ -188,13 +201,6 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 		return e.held()
 	}
 	return e.rest(ctx, c, *current, runs)
-}
-
-// paused is true when no run of the context may start, plan, or begin an apply.
-// What a context that stopped being suspended needs, and what the engine does
-// when a context is deleted, belong here.
-func paused(c Context) bool {
-	return c.Spec.Suspend
 }
 
 // held is what happens to a run that waits for an approval. No approval
@@ -227,9 +233,11 @@ func (e *Engine) current(ctx context.Context, c Context, runs []Run) (*Run, erro
 // observe acts on a new generation of the context. It makes a run for a new
 // input, ends the run before it, and makes the new one current. The same write
 // takes back the condition Ready of the generation before it. A change of only
-// suspend or drift makes no run.
+// suspend or drift makes no run. The first input after a suspension always makes
+// one.
 func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Run) error {
-	if current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.sameAs(c.Spec) {
+	handoff := waitsForHandoff(c)
+	if !handoff && current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.SameAs(c.Spec) {
 		c.Status.ObservedGeneration = c.Generation
 		return e.saveContext(ctx, c)
 	}
@@ -241,6 +249,9 @@ func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Ru
 		Type: ConditionReady, Status: StatusUnknown, ObservedGeneration: c.Generation,
 		LastTransitionTime: seconds(e.now()), Reason: ReasonPlanning, Message: "windsor plans the input",
 	})
+	if handoff {
+		e.setSuspended(&c, StatusFalse, ReasonAwaitingApply, "no drift check repairs before the new handoff applied")
+	}
 	return e.replace(ctx, c, current, Run{
 		Name: runName(c.Name, fmt.Sprintf("%s/%d", c.UID, c.Generation)),
 		Spec: RunSpec{Trigger: TriggerHandoff, Input: input},
@@ -309,12 +320,17 @@ func (e *Engine) replace(ctx context.Context, c Context, current *Run, r Run, ru
 // supersede ends a run that did not begin its apply. It stops the plan command
 // before it stores the phase, because no later step looks at a superseded run.
 func (e *Engine) supersede(ctx context.Context, r Run, by string) error {
+	return e.stop(ctx, r, fmt.Sprintf("run %s replaces this run", by))
+}
+
+// stop is [Engine.supersede] with a message of its own.
+func (e *Engine) stop(ctx context.Context, r Run, message string) error {
 	if r.Status.Phase == PhasePlanning {
 		if err := e.runner.Stop(ctx, r.Status.Plan.Name); err != nil {
 			return fmt.Errorf("stop command %s: %w", r.Status.Plan.Name, err)
 		}
 	}
-	return e.move(ctx, r, PhaseSuperseded, ReasonSuperseded, fmt.Sprintf("run %s replaces this run", by))
+	return e.move(ctx, r, PhaseSuperseded, ReasonSuperseded, message)
 }
 
 // begin stores the name of the plan command. The next step starts it.
@@ -456,6 +472,11 @@ func (e *Engine) recordApplied(ctx context.Context, c Context, r Run) error {
 		c.Status.Orphans = plan.Orphans
 	}
 	c.Status.LastApplied = applied
+	if c.Status.Condition(ConditionSuspended).Reason == ReasonAwaitingApply && r.Spec.Input.SameAs(c.Spec) {
+		c.Status.Conditions = slices.DeleteFunc(slices.Clone(c.Status.Conditions), func(old Condition) bool {
+			return old.Type == ConditionSuspended
+		})
+	}
 	return e.saveContext(ctx, c)
 }
 
