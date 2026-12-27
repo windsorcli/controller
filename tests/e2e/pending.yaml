@@ -7,7 +7,6 @@
 - approve-held-run
 - approve-old-run
 - approve-wrong-digest
-- context-deleted
 - delete-cascade-marked
 - delete-not-shown-held
 - delete-own-object-held
@@ -40,4 +39,3 @@
 - secret-leaves-input
 - source-digest-moved
 - superseded
-- suspend
