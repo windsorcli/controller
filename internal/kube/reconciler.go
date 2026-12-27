@@ -4,11 +4,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -48,14 +52,14 @@ func NewReconciler(c client.Client, namespace string, e *engine.Engine) *Reconci
 	return &Reconciler{client: c, namespace: namespace, engine: e}
 }
 
-// SetupWithManager starts a pass for each change of a Context, a Run, a Job, or
-// a pod. The manager's cache MUST have only the namespace of the reconciler. It
+// SetupWithManager starts a pass for each change of a Context, a Run, a Job, a
+// pod, or an object of Flux. The manager's cache MUST have only the namespace of the reconciler. It
 // keeps the metadata alone, because the reconciler reads the rest again.
 func (r *Reconciler) SetupWithManager(m manager.Manager) error {
 	pass := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
 		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: r.namespace, Name: "contexts"}}}
 	})
-	return builder.ControllerManagedBy(m).
+	b := builder.ControllerManagedBy(m).
 		Named("contexts").
 		WatchesMetadata(&v1alpha1.Context{}, pass).
 		WatchesMetadata(&v1alpha1.Run{}, pass).
@@ -64,14 +68,26 @@ func (r *Reconciler) SetupWithManager(m manager.Manager) error {
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: 1,
 			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](firstRetry, maxRetry),
-		}).
-		Complete(r)
+		})
+	// The controller also runs in a cluster that has no Flux yet.
+	for _, kind := range []schema.GroupVersionKind{kustomizationKind, ociRepositoryKind, gitRepositoryKind} {
+		if _, err := m.GetRESTMapper().RESTMapping(kind.GroupKind(), kind.Version); meta.IsNoMatchError(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("find the kind %s: %w", kind.Kind, err)
+		}
+		object := &metav1.PartialObjectMetadata{}
+		object.SetGroupVersionKind(kind)
+		b = b.WatchesMetadata(object, pass)
+	}
+	return b.Complete(r)
 }
 
 // Reconcile implements [reconcile.Reconciler]. It does one pass, whatever the
 // request says.
 func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 	result, err := r.pass(ctx)
+	err = errors.Join(err, r.measure(ctx))
 	if errors.Is(err, engine.ErrConflict) {
 		return reconcile.Result{RequeueAfter: conflictRetry}, nil
 	}
@@ -106,7 +122,12 @@ func (r *Reconciler) pass(ctx context.Context) (reconcile.Result, error) {
 	}
 
 	result, err := r.engine.Reconcile(ctx, winner.Name)
-	return wait(result, false), errors.Join(err, r.report(ctx, winner.Name, result, err))
+	next := wait(result, false)
+	// A change of Flux in another namespace sends no event.
+	if winner.Status.LastApplied != nil && next.RequeueAfter == 0 {
+		next.RequeueAfter = watchInterval
+	}
+	return next, errors.Join(err, r.report(ctx, winner.Name, result, err))
 }
 
 func wait(result engine.Result, busy bool) reconcile.Result {
@@ -211,7 +232,9 @@ func (r *Reconciler) report(ctx context.Context, name string, result engine.Resu
 			return err
 		}
 	}
-	return r.setStatus(ctx, &c, summary(&c, run, result, failure))
+	status := summary(&c, run, result, failure)
+	healthErr := r.health(ctx, &c, &status)
+	return errors.Join(healthErr, r.setStatus(ctx, &c, status))
 }
 
 // setStatus stores the status when it differs from the one in c.

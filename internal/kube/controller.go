@@ -117,8 +117,11 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 	// cluster.local. The DNS search list of a pod adds it.
 	host := fmt.Sprintf("%s.%s.svc", o.Service, o.Namespace)
 	o.Job.Endpoint, o.Job.CAConfigMap = "https://"+host, caConfigMap
+	store := NewStore(direct, o.Namespace)
+	// The controller has the right to write events of the core group only.
+	store.RecordEvents(m.GetEventRecorderFor("windsor-controller")) //nolint:staticcheck // the new recorder writes to events.k8s.io
 	e := engine.New(engine.Options{
-		Store:           NewStore(direct, o.Namespace),
+		Store:           store,
 		Runner:          NewRunner(direct, o.Namespace, o.Job),
 		Logger:          o.Log,
 		GitopsNamespace: o.Namespace,
