@@ -106,7 +106,7 @@ spec:
               kind: Context
               metadata:
                 name: smoke
-              (contains(status.conditions[?type == 'Ready'] | [0].message, join(' ', ['windsor approve', $run]))): true
+              (contains(status.conditions[?type == 'Ready'] | [0].message || '', join(' ', ['windsor approve', $run]))): true
         - command:
             entrypoint: probe
             args: [metrics, 'windsor_context_held_runs{context="smoke"} = 1']

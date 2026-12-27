@@ -102,12 +102,12 @@ spec:
                 contextRef:
                   generation: 3
                 input:
-                  (sort_by(previousSecrets, &name)):
+                  (sort_by(previousSecrets || `[]`, &name)):
                     - {namespace: apps, name: app-token}
                     - {namespace: apps, name: new-token}
                     - {namespace: apps, name: old-token}
               status:
-                (sort_by(holds, &object.name)):
+                (sort_by(holds || `[]`, &object.name)):
                   - reason: DeleteNotShown
                     object: {kind: Secret, namespace: apps, name: new-token}
                   - reason: DeleteNotShown
