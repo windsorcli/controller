@@ -282,12 +282,15 @@ func (t runnerTest) waitForInput() {
 	}
 }
 
+// wantStartFinds starts a command that exists. It ends the test when the runner
+// starts another one, which can run until the deadline.
 func (t runnerTest) wantStartFinds(c engine.Command, uid string) {
 	t.Helper()
 	again, err := t.other.Start(t.ctx, c)
 	t.must(err)
 	if again != uid {
-		t.Errorf("another start of command %s returns the UID %q, want %q", c.Name, again, uid)
+		t.stop(c)
+		t.Fatalf("another start of command %s returns the UID %q, want %q", c.Name, again, uid)
 	}
 }
 
