@@ -30,6 +30,8 @@ linters:
               desc: this package must not import a Kubernetes API
             - pkg: github.com/prometheus-operator
               desc: this package must not import a Kubernetes API
+            - pkg: github.com/windsorcli/controller/api
+              desc: the API types import Kubernetes
             - pkg: github.com/windsorcli/controller/internal/kube
               desc: the Kubernetes adapters depend on this package, not the reverse
 

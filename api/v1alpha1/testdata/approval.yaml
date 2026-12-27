@@ -1,0 +1,9 @@
+apiVersion: windsorcli.dev/v1alpha1
+kind: Approval
+metadata:
+  name: prod-7k2fd-abcde
+spec:
+  runRef:
+    name: prod-7k2fd
+  planDigest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  approvedBy: jane

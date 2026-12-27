@@ -6,6 +6,17 @@
     "docker:pinDigests"
   ],
   "labels": ["dependencies"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the Kubernetes version of the API server that the tests start",
+      "managerFilePatterns": ["/^Taskfile\\.yaml$/"],
+      "matchStrings": ["ENVTEST_K8S_VERSION: (?<currentValue>\\S+) # renovate: depName=(?<depName>\\S+)"],
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^envtest-v(?<version>.+)$",
+      "versioningTemplate": "semver"
+    }
+  ],
   "packageRules": [
     {
       "description": "Raise the go directive in go.mod with each Go release",

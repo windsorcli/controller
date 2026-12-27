@@ -1,0 +1,122 @@
+apiVersion: windsorcli.dev/v1alpha1
+kind: Context
+metadata:
+  name: prod
+spec:
+  id: prod8k2
+  blueprint:
+    sources:
+      - name: core
+        url: oci://ghcr.io/example/core:v0.10.0
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        secretName: registry
+        pathPrefix: deploy
+      - name: apps
+        url: https://github.com/example/apps
+        ref:
+          branch: main
+          tag: v1.0.0
+          semver: ">=1.0.0"
+          name: refs/heads/main
+          commit: 4f2c91a07e
+    configMaps:
+      values-common:
+        data:
+          domain: example.com
+    kustomize:
+      - name: ingress
+        source: core
+        path: ingress
+        namespace: ingress-config
+        targetNamespace: ingress
+        dependsOn: [pki]
+        interval: 10m0s
+        retryInterval: 1m30s
+        timeout: 5m0s
+        deleteTimeout: 30m0s
+        patches:
+          - patch: "- {op: remove, path: /spec/replicas}"
+            target:
+              kind: Deployment
+              name: ingress
+              namespace: ingress
+        wait: true
+        force: false
+        prune: true
+        destroy: false
+        healthCheckExprs:
+          - apiVersion: example.com/v1
+            kind: Gateway
+            current: status.ready
+            inProgress: "!status.ready"
+            failed: status.failed
+        healthChecks:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: ingress
+            namespace: ingress
+        components: [nginx]
+        substitutions:
+          external_domain: example.com
+        configMaps:
+          ingress-files:
+            namespaces: [ingress]
+            data:
+              index.html: ok
+        decryption:
+          provider: sops
+          secretRef:
+            name: sops-key
+      - name: pki
+        source: apps
+  secretRef:
+    name: prod-secrets-7
+  prune: true
+  removals:
+    - group: apps
+      kind: Deployment
+      namespace: web
+      name: old
+    - kind: Namespace
+      name: old
+  origin:
+    windsor: v0.12.0
+    commit: 4f2c91a07e
+  suspend: true
+  drift:
+    action: Repair
+    interval: 30m0s
+    maxChanges: 5
+    maxRepairs: 2
+status:
+  observedGeneration: 1
+  blueprint: core:v0.10.0
+  currentRun: prod-7k2fd
+  lastApplied:
+    run: prod-x9m4c
+    time: "2026-01-02T03:04:05Z"
+    sources:
+      - name: core
+        url: oci://ghcr.io/example/core:v0.9.0
+        digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      - name: apps
+        url: https://github.com/example/apps
+        ref: main
+  drift:
+    count: 0
+    checkedAt: "2026-01-02T03:04:05Z"
+    objects:
+      - kind: ConfigMap
+        namespace: web
+        name: settings
+  orphans:
+    - namespace: system-gitops
+      name: old-app
+  deletesNotChecked: [my-app]
+  conditions:
+    - type: Ready
+      status: "False"
+      reason: Held
+      message: The plan has a delete that windsor did not show.
+      observedGeneration: 1
+      lastTransitionTime: "2026-01-02T03:04:05Z"
