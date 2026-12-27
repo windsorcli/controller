@@ -44,11 +44,10 @@ func waitsForHandoff(c Context) bool {
 	return reason == ReasonSuspended || reason == ReasonAwaitingHandoff
 }
 
-// inputMessage names the input of the spec. Suspend and drift are not part of it.
+// inputMessage names the input of the spec by a digest of the fields that
+// [RunInput.sameAs] compares.
 func inputMessage(s ContextSpec) (string, error) {
-	s.Suspend = false
-	s.Drift = Drift{}
-	data, err := json.Marshal(s)
+	data, err := json.Marshal([]any{s.ID, s.Blueprint, s.Secret, s.Prune, s.Removals, s.Origin})
 	if err != nil {
 		return "", fmt.Errorf("encode the input: %w", err)
 	}
