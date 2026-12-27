@@ -1,5 +1,5 @@
 // Package buildinfo carries the version that the linker stamps into each
-// binary, and the command line that the binaries share.
+// binary, and the command line of a binary that has only a version.
 package buildinfo
 
 import (
@@ -14,6 +14,11 @@ var (
 	Version = "dev"
 	Commit  = "unknown"
 )
+
+// Line is what the program name prints for --version.
+func Line(name string) string {
+	return fmt.Sprintf("%s %s (%s)", name, Version, Commit)
+}
 
 // Run is the command line of the program name, and returns its exit code.
 // With --version it prints the build and returns 0. A bad argument returns 2.
@@ -32,7 +37,7 @@ func Run(name string, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, flags.Arg(0))
 		return 2
 	case *version:
-		_, _ = fmt.Fprintf(stdout, "%s %s (%s)\n", name, Version, Commit)
+		_, _ = fmt.Fprintln(stdout, Line(name))
 		return 0
 	}
 	_, _ = fmt.Fprintf(stderr, "%s is not implemented yet. Run it with --version to see the build.\n", name)

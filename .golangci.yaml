@@ -10,12 +10,14 @@ linters:
   settings:
     depguard:
       rules:
-        # These packages hold the rules of a run and the program in its
-        # container. Both MUST build for a host with no Kubernetes API.
+        # These packages hold the rules of a run, the program in its container,
+        # and the protocol between the two. They MUST build for a host with no
+        # Kubernetes API.
         no-kubernetes:
           list-mode: lax
           files:
             - "**/internal/engine/**"
+            - "**/internal/exchange/**"
             - "**/internal/runner/**"
           deny:
             - pkg: k8s.io

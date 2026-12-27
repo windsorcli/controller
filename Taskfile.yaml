@@ -52,9 +52,9 @@ tasks:
   lint:imports:
     desc: Check that lint refuses the imports that .golangci.yaml denies
     cmds:
-      - defer: rm -f internal/engine/importprobe.go internal/runner/importprobe.go cmd/controller/importprobe.go cmd/runner/importprobe.go
+      - defer: rm -f internal/engine/importprobe.go internal/exchange/importprobe.go internal/runner/importprobe.go cmd/controller/importprobe.go cmd/runner/importprobe.go
       - |
-        for pkg in engine runner; do
+        for pkg in engine exchange runner; do
           printf 'package %s\n\nimport _ "k8s.io/apimachinery/pkg/runtime"\n' "$pkg" > "internal/$pkg/importprobe.go"
         done
         for cmd in controller runner; do
@@ -66,7 +66,7 @@ tasks:
         # depguard alone skips type checking, so the probe needs no k8s.io module in go.mod.
         out=$(golangci-lint run --enable-only depguard 2>&1) || true
         echo "$out"
-        for pkg in engine runner; do
+        for pkg in engine exchange runner; do
           echo "$out" | grep -q "internal/$pkg/importprobe.go.*(depguard)" || { echo "Lint accepts a Kubernetes import in internal/$pkg. Fix the depguard rule in .golangci.yaml."; exit 1; }
         done
         for cmd in controller runner; do
