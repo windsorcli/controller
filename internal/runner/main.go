@@ -35,8 +35,9 @@ const (
 )
 
 // Main is the program. It returns the exit code. Windsor writes to the same two
-// files. rights gives the plan Job its rights after an apply. An argument MUST NOT have a secret value in it, because every process in the
-// container can read the arguments.
+// files. rights gives the plan Job its rights after an apply. An argument MUST NOT
+// have a secret value in it, because every process in the container can read the
+// arguments.
 func Main(args []string, stdout, stderr *os.File, rights PlanRights) int {
 	signals := make(chan os.Signal, 16)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)

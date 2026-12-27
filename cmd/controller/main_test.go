@@ -65,6 +65,9 @@ func TestSettings(t *testing.T) {
 	if got.Namespace != "flux" || got.Service != "windsor-controller" || got.EndpointAddress != ":8443" || got.Log == nil {
 		t.Errorf("the options are %+v", got)
 	}
+	if got.UnusedSecretAge != time.Hour {
+		t.Errorf("an unused Secret stays for %s, want an hour", got.UnusedSecretAge)
+	}
 	job := got.Job
 	if job.Image != "runner:1" || job.Memory.String() != "2Gi" || job.PlanTimeout != 3*time.Minute || job.ApplyTimeout != time.Hour {
 		t.Errorf("the options of the Jobs are %+v", job)
