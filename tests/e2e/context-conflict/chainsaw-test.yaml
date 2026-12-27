@@ -10,6 +10,19 @@ spec:
     - name: set up the controller
       use:
         template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
     - name: set up the handoff
       use:
         template: ../steps/hand-off.yaml

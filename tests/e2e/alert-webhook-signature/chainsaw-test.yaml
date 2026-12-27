@@ -40,7 +40,7 @@ spec:
             skipLogOutput: true
             outputs:
               - name: run
-                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0].metadata.name)
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0].metadata.name)
         - assert:
             timeout: 30s
             resource:

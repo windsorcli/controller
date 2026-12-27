@@ -49,7 +49,7 @@ spec:
             skipLogOutput: true
             outputs:
               - name: run
-                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0])
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0])
         - command:
             env:
               - name: JOB

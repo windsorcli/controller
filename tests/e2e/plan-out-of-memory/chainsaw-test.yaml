@@ -58,7 +58,7 @@ spec:
             skipLogOutput: true
             outputs:
               - name: run
-                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0])
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0])
         - command:
             env:
               - name: JOB
@@ -77,4 +77,4 @@ spec:
               kind: Pod
               metadata:
                 name: ($pod.metadata.name)
-              (status.containerStatuses[0].state.terminated | exitCode == `137` || reason == 'OOMKilled'): true
+              (status.containerStatuses[0].state.terminated | to_string(exitCode) == '137' || reason == 'OOMKilled'): true

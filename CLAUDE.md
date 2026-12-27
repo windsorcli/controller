@@ -80,7 +80,9 @@ the outcome contract changes.
 
 An error in a Chainsaw expression fails an `assert` at once, with no more
 tries. Give each value that can be missing a default, as in
-`(contains(message || '', 'Held'))`.
+`(contains(message || '', 'Held'))`. An `==` or `contains` that compares a
+number from a cluster object with a number in the expression is always false.
+Compare the text, as in `to_string(generation) == '1'`.
 
 ### The pending list
 

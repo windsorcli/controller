@@ -42,7 +42,7 @@ spec:
             skipLogOutput: true
             outputs:
               - name: run
-                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0])
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '1'] | [0])
         - command:
             env:
               - name: JOB
@@ -107,7 +107,7 @@ spec:
             skipLogOutput: true
             outputs:
               - name: run
-                value: (json_parse($stdout).items[?spec.contextRef.generation == `2`] | [0])
+                value: (json_parse($stdout).items[?to_string(spec.contextRef.generation) == '2'] | [0])
         - command:
             env:
               - name: JOB
@@ -234,10 +234,10 @@ spec:
               status:
                 phase: Succeeded
                 (json_parse(containerStatuses[0].state.terminated.message || '{}')):
-                  (contains(`[401, 403]`, noToken)): true
-                  (contains(`[401, 403]`, other)): true
-                  (contains(`[401, 403]`, otherPlanAccount)): true
-                  (contains(`[401, 403]`, oldRun)): true
+                  (contains(['401', '403'], to_string(noToken))): true
+                  (contains(['401', '403'], to_string(other))): true
+                  (contains(['401', '403'], to_string(otherPlanAccount))): true
+                  (contains(['401', '403'], to_string(oldRun))): true
                   (right >= `200` && right < `300`): true
     - name: check that the run used the outcome from its Job
       try:

@@ -147,4 +147,4 @@ spec:
             args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
             skipLogOutput: true
             check:
-              (length(json_parse($stdout).items[?spec.contextRef.generation == `3`])): 1
+              (length(json_parse($stdout).items[?to_string(spec.contextRef.generation) == '3'])): 1

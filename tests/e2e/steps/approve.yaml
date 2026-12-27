@@ -24,7 +24,7 @@ spec:
         skipLogOutput: true
         outputs:
           - name: run
-            value: (json_parse($stdout).items[?spec.contextRef.name == $context && spec.contextRef.generation == $generation && status.phase == $phase] | [0])
+            value: (json_parse($stdout).items[?spec.contextRef.name == $context && to_string(spec.contextRef.generation) == to_string($generation) && status.phase == $phase] | [0])
     - command:
         entrypoint: kubectl
         args: [auth, whoami, --output=json]
