@@ -42,8 +42,8 @@ func Run(args []string, getenv func(string) string, stderr io.Writer) ([]byte, e
 	url := strings.NewReplacer("{run}", *run, "{step}", *step).Replace(getenv("URL"))
 	httpClient := &http.Client{
 		Timeout: 10 * time.Second,
-		// The test has no copy of the certificate authority, and the sender has
-		// no secret.
+		// The test has no copy of the certificate authority. The tokens that the
+		// sender has are of use only in the test cluster.
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec // See the comment above.
 	}
 	statuses := map[string]int{}
