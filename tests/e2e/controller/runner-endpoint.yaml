@@ -9,5 +9,5 @@ metadata:
   namespace: system-gitops
 data:
   method: POST
-  url: https://windsor-controller.system-gitops.svc.cluster.local/runs/{run}/{step}/outcome
+  url: https://windsor-controller.system-gitops.svc/runs/{run}/{step}/outcome
   ca-file: /var/run/secrets/windsor-controller/ca.crt

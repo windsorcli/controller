@@ -48,7 +48,7 @@ func Main(args []string, stdout, stderr *os.File) int {
 		step string
 	)
 	version := flags.Bool("version", false, "print the version and exit")
-	flags.StringVar(&o.client.URL, "controller", "https://windsor-controller.system-gitops.svc.cluster.local", "the `URL` of the controller")
+	flags.StringVar(&o.client.URL, "controller", "https://windsor-controller.system-gitops.svc", "the `URL` of the controller")
 	flags.StringVar(&o.client.Run, "run", "", "the `name` of the run")
 	flags.StringVar(&step, "step", "", "the step of the run: plan or apply")
 	flags.StringVar(&o.client.TokenFile, "token-file", "/var/run/secrets/windsor-controller/token", "the `file` with the token for the controller")

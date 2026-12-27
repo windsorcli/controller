@@ -2,9 +2,9 @@
 # steps/install-controller.yaml applies this folder and waits for each
 # Deployment in it, so a test does not change when the content does.
 #
-# Add the package of the controller to `resources`, with the images
-# controller:dev and runner-stub:dev, which `task e2e:test` builds and loads. The
-# runner image has the stub at /usr/local/bin/windsor.
+# The images controller:dev and runner-stub:dev come from `task e2e:test`, which
+# builds and loads them. The runner image has the stub at
+# /usr/local/bin/windsor.
 #
 # The controller that this folder installs MUST:
 # - send alerts as alerts.yaml says;
@@ -24,4 +24,24 @@ labels:
     includeTemplates: true
 resources:
   - alerts.yaml
+  - registry-secret.yaml
   - runner-endpoint.yaml
+  - ../../../config/controller
+images:
+  - name: controller
+    newTag: dev
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: windsor-controller
+        namespace: system-gitops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: controller
+                env:
+                  - name: RUNNER_IMAGE
+                    value: runner-stub:dev

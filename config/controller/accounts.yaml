@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: windsor-controller
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: windsor-plan
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: windsor-apply
