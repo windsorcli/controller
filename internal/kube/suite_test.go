@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/windsorcli/controller/api/v1alpha1"
 	"github.com/windsorcli/controller/internal/kube"
@@ -51,6 +53,7 @@ func runSuite(m *testing.M) int {
 		return 1
 	}
 	restConfig.QPS = -1
+	log.SetLogger(logr.Discard())
 	if k8s, err = newClient(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

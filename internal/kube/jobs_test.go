@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -116,6 +117,8 @@ func startNode(t *testing.T, namespace string, exchange engine.Exchange) *node {
 	return n
 }
 
+// behave sets what a command does. name is the name of the command or a pattern of
+// [path.Match], and a name goes before a pattern.
 func (n *node) behave(name string, b enginetest.Behavior) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -255,8 +258,16 @@ func (n *node) finish(ctx context.Context, pod *corev1.Pod, p *process) error {
 // for the paths and the address, which exist only in a cluster.
 func (n *node) startContainer(pod *corev1.Pod, name, uid string) error {
 	n.mu.Lock()
-	behavior, err := json.Marshal(n.behaviors[name])
+	b, ok := n.behaviors[name]
+	if !ok {
+		for pattern, behavior := range n.behaviors {
+			if ok, _ := path.Match(pattern, name); ok {
+				b = behavior
+			}
+		}
+	}
 	n.mu.Unlock()
+	behavior, err := json.Marshal(b)
 	if err != nil {
 		return err
 	}

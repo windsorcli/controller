@@ -152,6 +152,21 @@ func TestApplyGetsTheStoredPlan(t *testing.T) {
 
 func TestNewInput(t *testing.T) {
 	newer := inputSpec("v2")
+	t.Run("after an apply, the context is not ready", func(t *testing.T) {
+		w := newWorld(t)
+		w.write(inputSpec("v1"))
+		w.settle()
+		w.write(newer)
+		w.reconcile()
+		c := w.context()
+		if len(c.Status.Conditions) != 1 {
+			t.Fatalf("the conditions are %+v", c.Status.Conditions)
+		}
+		got := c.Status.Conditions[0]
+		if got.Type != engine.ConditionReady || got.Status != engine.StatusUnknown || got.ObservedGeneration != c.Generation {
+			t.Errorf("the condition is %+v, want Ready Unknown for the generation %d", got, c.Generation)
+		}
+	})
 	t.Run("while a run plans", func(t *testing.T) {
 		w := newWorld(t)
 		w.write(inputSpec("v1"))

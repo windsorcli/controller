@@ -225,7 +225,8 @@ func (e *Engine) current(ctx context.Context, c Context, runs []Run) (*Run, erro
 }
 
 // observe acts on a new generation of the context. It makes a run for a new
-// input, ends the run before it, and makes the new one current. A change of only
+// input, ends the run before it, and makes the new one current. The same write
+// takes back the condition Ready of the generation before it. A change of only
 // suspend or drift makes no run.
 func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Run) error {
 	if current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.sameAs(c.Spec) {
@@ -236,6 +237,10 @@ func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Ru
 	if err != nil {
 		return err
 	}
+	c.Status.Conditions = setCondition(c.Status.Conditions, Condition{
+		Type: ConditionReady, Status: StatusUnknown, ObservedGeneration: c.Generation,
+		LastTransitionTime: seconds(e.now()), Reason: ReasonPlanning, Message: "windsor plans the input",
+	})
 	return e.replace(ctx, c, current, Run{
 		Name: runName(c.Name, fmt.Sprintf("%s/%d", c.UID, c.Generation)),
 		Spec: RunSpec{Trigger: TriggerHandoff, Input: input},
