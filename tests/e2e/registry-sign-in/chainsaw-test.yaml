@@ -1,0 +1,84 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: registry-sign-in
+spec:
+  description: >-
+    The plan Job signs in to the registry with the Secret that the source
+    names, and reads the source. The controller gives it the right to read that
+    Secret and no other.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: check the right to read the registry Secret
+      try:
+        - assert:
+            resource:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: Role
+              metadata:
+                name: windsor-plan-registry
+              (rules[?contains(resources, 'secrets')]):
+                - apiGroups: ['']
+                  resources: [secrets]
+                  resourceNames: [registry]
+                  verbs: [get]
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0])
+        - command:
+            env:
+              - name: JOB
+                value: ($run.status.plan.name)
+            entrypoint: kubectl
+            args: [get, pods, --namespace=$NAMESPACE, --selector=batch.kubernetes.io/job-name=$JOB, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: pod
+                value: (json_parse($stdout).items[0])
+        - assert:
+            resource:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: windsor-plan-registry
+              roleRef:
+                kind: Role
+                name: windsor-plan-registry
+              subjects:
+                - kind: ServiceAccount
+                  name: ($pod.spec.serviceAccountName)
+        # The registry refuses a request with no sign-in, and the stub fails the plan
+        # when it cannot read a source.
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              status:
+                plan:
+                  outcome:
+                    result: Succeeded

@@ -1,0 +1,16 @@
+# The complete rights of the ServiceAccount of an apply Job.
+cluster:
+  - {group: kustomize.toolkit.fluxcd.io, resources: [kustomizations], verbs: [get, list, create, patch, delete]}
+  - {group: source.toolkit.fluxcd.io, resources: [gitrepositories, ocirepositories], verbs: [get, list, create, patch, delete]}
+  - {group: source.toolkit.fluxcd.io, resources: [buckets, externalartifacts, helmcharts, helmrepositories], verbs: [get, list, create, patch, delete], optional: true}
+  - {resources: [configmaps, secrets], verbs: [get, list, create, patch, delete]}
+  - {resources: [namespaces], verbs: [get, create, patch]}
+  - {group: apps, resources: [deployments, statefulsets, daemonsets], verbs: [get, list, patch]}
+  - {group: helm.toolkit.fluxcd.io, resources: [helmreleases], verbs: [get, patch]}
+  - {group: rbac.authorization.k8s.io, resources: [roles, rolebindings], verbs: [create, list]}
+  - {group: rbac.authorization.k8s.io, resources: [roles, rolebindings], names: [windsor-plan-secrets], verbs: [get, patch, delete]}
+namespaces:
+  system-gitops: []
+  apps: []
+  default: []
+  kube-system: []

@@ -1,0 +1,133 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: old-secrets-removed
+spec:
+  description: >-
+    The controller keeps the handoff Secret of the current Context and the one
+    of the last run that it applied. It deletes older ones and one that no
+    Context names. It does not delete a Secret with no handoff label.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+    - name: set up a Secret with no handoff label
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-0
+              stringData:
+                secrets.json: '[]'
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the second run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+    - name: check that the first Secret is deleted
+      try:
+        - error:
+            timeout: 1m
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-1
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-2
+    - name: make the next plan fail
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                plan:
+                  error: {class: Internal, message: the test stopped this plan, retryable: false}
+
+    - name: hand off an input that fails
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the third run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+            - name: phase
+              value: Failed
+    - name: check which Secrets stay
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-99
+                labels:
+                  windsorcli.dev/handoff: 'true'
+              immutable: true
+              stringData:
+                secrets.json: '[]'
+        - error:
+            timeout: 1m
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-99
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-3
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-2
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: smoke-secrets-0
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: registry

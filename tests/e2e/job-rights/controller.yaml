@@ -1,0 +1,22 @@
+# The complete rights of the ServiceAccount of the controller.
+cluster:
+  - {group: kustomize.toolkit.fluxcd.io, resources: [kustomizations], verbs: [get, list, watch]}
+  - {group: source.toolkit.fluxcd.io, resources: [gitrepositories, ocirepositories], verbs: [get, list, watch]}
+  - {group: source.toolkit.fluxcd.io, resources: [buckets, externalartifacts, helmcharts, helmrepositories], verbs: [get, list, watch], optional: true}
+  - {group: authentication.k8s.io, resources: [tokenreviews], verbs: [create]}
+namespaces:
+  system-gitops:
+    - {group: windsorcli.dev, resources: [contexts], verbs: [get, list, watch]}
+    - {group: windsorcli.dev, resources: [contexts/status], verbs: [patch]}
+    - {group: windsorcli.dev, resources: [approvals], verbs: [get, list, watch, delete]}
+    - {group: windsorcli.dev, resources: [runs, runs/status], verbs: [get, list, watch, create, patch, delete]}
+    - {group: batch, resources: [jobs], verbs: [get, list, watch, create, delete]}
+    - {resources: [pods], verbs: [get, list, watch]}
+    - {resources: [secrets], verbs: [get, list, watch, create, delete]}
+    - {resources: [configmaps], verbs: [get, list, create, delete]}
+    - {group: rbac.authorization.k8s.io, resources: [roles, rolebindings], verbs: [create]}
+    - {group: rbac.authorization.k8s.io, resources: [roles, rolebindings], names: [windsor-plan-registry], verbs: [get, patch, delete]}
+    - {resources: [events], verbs: [create, patch]}
+  apps: []
+  default: []
+  kube-system: []

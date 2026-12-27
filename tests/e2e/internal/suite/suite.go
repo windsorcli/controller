@@ -54,7 +54,7 @@ func Load(dir, file string) (Suite, error) {
 	if err != nil {
 		return Suite{}, err
 	}
-	if s.Pending, err = loadPending(file); err != nil {
+	if s.Pending, err = LoadPending(file); err != nil {
 		return Suite{}, err
 	}
 	var problems []error
@@ -85,7 +85,8 @@ func testName(path string) (string, error) {
 	return test.Metadata.Name, nil
 }
 
-func loadPending(file string) ([]string, error) {
+// LoadPending reads the names in the pending list.
+func LoadPending(file string) ([]string, error) {
 	data, err := os.ReadFile(file) // #nosec G304 -- the caller chooses the list.
 	if err != nil {
 		return nil, err

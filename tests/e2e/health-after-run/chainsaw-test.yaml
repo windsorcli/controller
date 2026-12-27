@@ -1,0 +1,87 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: health-after-run
+spec:
+  description: >-
+    A Kustomization that fails after a run applied makes the Context not ready,
+    and the message has the name of the Kustomization.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: source.toolkit.fluxcd.io/v1
+                      kind: OCIRepository
+                      metadata: {name: core, namespace: system-gitops}
+                      spec:
+                        interval: 1h
+                        url: oci://registry.registry.svc.cluster.local:5000/blueprint
+                        ref: {tag: v1}
+                        insecure: true
+                        secretRef: {name: registry}
+                    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+                      kind: Kustomization
+                      metadata: {name: app, namespace: system-gitops}
+                      spec:
+                        interval: 1h
+                        path: ./
+                        prune: true
+                        sourceRef: {kind: OCIRepository, name: core}
+                        targetNamespace: apps
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: make the Kustomization fail
+      try:
+        - assert:
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: app
+              status:
+                (conditions[?type == 'Ready'] | [0].status): 'True'
+        - patch:
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: app
+              spec:
+                path: ./missing
+        - assert:
+            resource:
+              apiVersion: kustomize.toolkit.fluxcd.io/v1
+              kind: Kustomization
+              metadata:
+                name: app
+              status:
+                (conditions[?type == 'Ready'] | [0].status): 'False'
+    - name: check that the Context names the Kustomization
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                observedGeneration: 1
+                (conditions[?type == 'Ready'] | [0]):
+                  status: 'False'
+                  (regex_match('\bapp\b', message || '')): true

@@ -1,0 +1,118 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: handoff-applies
+spec:
+  description: >-
+    A new Context makes one Run with one plan and one apply. The apply writes
+    the objects, and Ready becomes True.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  writeSecrets: true
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+    - name: check the run and the objects
+      try:
+        - command: &runs
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 1
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[0])
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              metadata:
+                name: ($run.metadata.name)
+              status:
+                changes:
+                  create: 2
+                  change: 0
+                  delete: 0
+                plan:
+                  (name != null): true
+                  outcome:
+                    result: Succeeded
+                apply:
+                  (name != $run.status.plan.name): true
+                  outcome:
+                    result: Succeeded
+                    clusterChanged: true
+                (finishedAt != null): true
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                currentRun: ($run.metadata.name)
+                lastApplied:
+                  run: ($run.metadata.name)
+                  (time != null): true
+              (status.lastApplied.sources[0].digest == spec.blueprint.sources[0].digest): true
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: settings
+                namespace: apps
+              data:
+                version: v1
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: apps
+              (base64_decode(data.token)): example-1
+        - command: &jobs
+            entrypoint: kubectl
+            args: [get, jobs, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items)): 2
+              (length(json_parse($stdout).items[?metadata.name == $run.status.plan.name])): 1
+              (length(json_parse($stdout).items[?metadata.name == $run.status.apply.name])): 1
+    - name: check that an update of the metadata makes no run
+      try:
+        - patch:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+                annotations:
+                  e2e.windsorcli.dev/touched: 'true'
+        - sleep:
+            duration: 5s
+        - command: *runs
+        - command: *jobs

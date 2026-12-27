@@ -1,0 +1,111 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: no-secret-in-output
+spec:
+  description: >-
+    A marked secret value reaches no status, event, log, alert, metric, or
+    stored plan, after a run that applies and a run that fails. probe leaks
+    searches for the value and each of its lines as plain text, in base64, with
+    JSON escapes, with URL encoding, and as an unsalted SHA-256.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  writeSecrets: true
+                plan: &command
+                  log:
+                    - |-
+                      token is marked/one+"1"&<é>=\?~~
+                      marked two, 100% secret
+                      short
+                    - 'line: marked two, 100% secret'
+                    - 'query: marked%2Fone%2B%221%22%26%3C%C3%A9%3E%3D%5C%3F~~'
+                    - 'JSON: marked/one+\"1\"&<é>=\\?~~'
+                apply: *command
+    - name: set up the alert receiver
+      use:
+        template: ../steps/alert-receiver.yaml
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: secrets
+              value: secrets.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: check that the marked value is in the cluster
+      try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: app-token
+                namespace: apps
+              data:
+                (contains(base64_decode(token), 'marked two, 100% secret')): true
+    - name: make the next plan fail with the value in its error
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  writeSecrets: true
+                plan:
+                  log:
+                    - |-
+                      token is marked/one+"1"&<é>=\?~~
+                      marked two, 100% secret
+                      short
+                    - 'line: marked two, 100% secret'
+                    - 'query: marked%2Fone%2B%221%22%26%3C%C3%A9%3E%3D%5C%3F~~'
+                    - 'JSON: marked/one+\"1\"&<é>=\\?~~'
+                  error:
+                    class: Internal
+                    message: 'request to https://example.test/?token=marked%20two%2C%20100%25%20secret failed: marked two, 100% secret'
+                    retryable: false
+    - name: hand off again
+      use:
+        template: ../steps/hand-off.yaml
+        with:
+          bindings:
+            - name: secrets
+              value: secrets.yaml
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Failed
+    - name: search for the marked value
+      try:
+        - command:
+            entrypoint: probe
+            args: [leaks, --value, value.txt, --pending, ../pending.yaml]
+            timeout: 60s

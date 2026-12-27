@@ -1,0 +1,83 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: registry-down
+spec:
+  description: >-
+    A plan fails with PlanFailed while the registry does not answer. The
+    controller plans again without help, and the run succeeds after the
+    registry returns.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the first run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: stop the registry and change the input
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [scale, deployment/registry, --namespace=registry, --replicas=0]
+        - command:
+            timeout: 70s
+            entrypoint: kubectl
+            args: [wait, pod, --namespace=registry, --selector=app=registry, --for=delete, --timeout=60s]
+        - command:
+            entrypoint: kubectl
+            args: [patch, contexts.windsorcli.dev, smoke, --namespace=$NAMESPACE, --type=json, '--patch=[{"op": "add", "path": "/spec/blueprint/kustomize/0/interval", "value": "5m"}]']
+      cleanup:
+        - command: &start
+            entrypoint: kubectl
+            args: [scale, deployment/registry, --namespace=registry, --replicas=1]
+        - command: &wait
+            timeout: 70s
+            entrypoint: kubectl
+            args: [rollout, status, deployment/registry, --namespace=registry, --timeout=60s]
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: phase
+              value: Failed
+    - name: wait for the Context to show the failure
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2
+            - name: status
+              value: 'False'
+            - name: reason
+              value: PlanFailed
+    - name: start the registry
+      try:
+        - command: *start
+        - command: *wait
+    - name: wait for a run to succeed
+      try:
+        - assert:
+            timeout: 4m
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                observedGeneration: 2
+                (conditions[?type == 'Ready'] | [0]):
+                  status: 'True'
+    - name: check that the new input is applied
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 2

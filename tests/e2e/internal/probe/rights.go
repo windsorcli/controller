@@ -30,6 +30,9 @@ type expectedRule struct {
 	Resources []string `json:"resources"`
 	Names     []string `json:"names"`
 	Verbs     []string `json:"verbs"`
+	// Optional is true for a rule that permits its rights and does not require
+	// them.
+	Optional bool `json:"optional"`
 }
 
 // rightSet has one entry for each verb on one resource, such as
@@ -54,25 +57,32 @@ func (s rightSet) add(groups, resources, names, verbs []string) {
 	}
 }
 
-func (s rightSet) addExpected(rules []expectedRule) {
+// tableRights returns the rights that the rules require and the ones that they
+// permit.
+func tableRights(rules []expectedRule) (required, permitted rightSet) {
+	required, permitted = rightSet{}, rightSet{}
 	for _, rule := range rules {
-		s.add([]string{rule.Group}, rule.Resources, rule.Names, rule.Verbs)
+		permitted.add([]string{rule.Group}, rule.Resources, rule.Names, rule.Verbs)
+		if !rule.Optional {
+			required.add([]string{rule.Group}, rule.Resources, rule.Names, rule.Verbs)
+		}
 	}
+	return required, permitted
 }
 
 // compareRights returns a line for each right that is missing or that is too
 // much. A right on one name is not too much when the same right without a name
-// is expected.
-func compareRights(namespace string, got, want rightSet) []string {
+// is permitted.
+func compareRights(namespace string, got, required, permitted rightSet) []string {
 	var problems []string
-	for _, right := range slices.Sorted(maps.Keys(want)) {
+	for _, right := range slices.Sorted(maps.Keys(required)) {
 		if !got[right] {
 			problems = append(problems, fmt.Sprintf("namespace %s: missing right: %s", namespace, right))
 		}
 	}
 	for _, right := range slices.Sorted(maps.Keys(got)) {
 		words := strings.Fields(right)
-		if !want[right] && (len(words) != 3 || !want[words[0]+" "+words[1]]) {
+		if !permitted[right] && (len(words) != 3 || !permitted[words[0]+" "+words[1]]) {
 			problems = append(problems, fmt.Sprintf("namespace %s: right that is not in the table: %s", namespace, right))
 		}
 	}
@@ -105,10 +115,8 @@ func (p *prober) rights(ctx context.Context, user, path string) error {
 			return err
 		}
 		maps.DeleteFunc(got, func(right string, _ bool) bool { return common[right] })
-		expected := rightSet{}
-		expected.addExpected(want.Cluster)
-		expected.addExpected(want.Namespaces[namespace])
-		problems = append(problems, compareRights(namespace, got, expected)...)
+		required, permitted := tableRights(slices.Concat(want.Cluster, want.Namespaces[namespace]))
+		problems = append(problems, compareRights(namespace, got, required, permitted)...)
 	}
 	if len(problems) != 0 {
 		return errors.New(user + ":\n" + strings.Join(problems, "\n"))

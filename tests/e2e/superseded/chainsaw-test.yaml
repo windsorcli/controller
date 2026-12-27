@@ -1,0 +1,129 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: superseded
+spec:
+  description: >-
+    Three quick changes of the Context give one apply, of the newest input. A
+    new input also replaces a run that is held.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  wait: 10s
+    - name: set up the first handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: set up the second handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: set up the third handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run of the newest input to start
+      use:
+        template: ../steps/run-starts.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: wait for the run of the newest input to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: wait for the Context to be ready
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 3
+    - name: check that there was one apply
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            check:
+              (length(json_parse($stdout).items[?status.apply != null])): 1
+              (json_parse($stdout).items[?status.apply != null] | [0].spec.contextRef.generation): 3
+              (json_parse($stdout).items[?spec.contextRef.generation < `3` && status.phase != 'Superseded']): []
+    - name: make the next run delete an object
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  changes:
+                    - {action: delete, by: windsor, kind: ConfigMap, namespace: apps, name: old}
+    - name: hand off a delete
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to be held
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 4
+            - name: phase
+              value: Held
+    - name: make the next run change nothing
+      use:
+        template: ../steps/script.yaml
+    - name: hand off with no delete
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the next run to end
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 5
+    - name: check that the held run is superseded
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 4
+            - name: phase
+              value: Superseded
+    - name: check that the Context is ready
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: generation
+              value: 5
+    - name: check that the held run had no apply
+      try:
+        - error:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Run
+              spec:
+                contextRef:
+                  generation: 4
+              status:
+                (apply != null): true

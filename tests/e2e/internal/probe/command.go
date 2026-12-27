@@ -26,7 +26,7 @@ const ControllerLabel = "e2e.windsorcli.dev/controller=true"
 
 const usage = `usage:
   probe metrics [--timeout 30s] '<name>{<label>="<value>"} =|>|< <number or time>'...
-  probe leaks --value <file>
+  probe leaks [--timeout 30s] --value <file> --pending <file>
   probe rights --as <user> --expect <file>
   probe run-again <job>
 `
@@ -40,8 +40,7 @@ type prober struct {
 }
 
 // Run runs one check. It returns 0 when the check holds, 1 when it does not, and
-// 2 when the arguments are wrong. run-again returns the exit code of the
-// command that it runs.
+// 2 when the arguments are wrong.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usage)
@@ -52,6 +51,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.Usage = func() { _, _ = fmt.Fprint(stderr, usage) }
 	timeout := flags.Duration("timeout", 30*time.Second, "")
 	value := flags.String("value", "", "")
+	pending := flags.String("pending", "", "")
 	user := flags.String("as", "", "")
 	expect := flags.String("expect", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -67,8 +67,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		check = func(p *prober) error { return p.metrics(ctx, expected, *timeout) }
-	case args[0] == "leaks" && *value != "" && len(rest) == 0:
-		check = func(p *prober) error { return p.leaks(ctx, *value) }
+	case args[0] == "leaks" && *value != "" && *pending != "" && len(rest) == 0:
+		check = func(p *prober) error { return p.leaks(ctx, *value, *pending, *timeout) }
 	case args[0] == "rights" && *user != "" && *expect != "" && len(rest) == 0:
 		check = func(p *prober) error { return p.rights(ctx, *user, *expect) }
 	case args[0] == "run-again" && len(rest) == 1:
@@ -81,10 +81,6 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	p, err := connect(stdout)
 	if err == nil {
 		err = check(p)
-	}
-	var exit exitError
-	if errors.As(err, &exit) {
-		return exit.code
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)

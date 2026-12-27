@@ -55,15 +55,20 @@ func TestSearch(t *testing.T) {
 		"SHA-256 in hexadecimal":         "sha256:" + forms["SHA-256 in hexadecimal"],
 		"line 1, SHA-256 in hexadecimal": forms["line 1, SHA-256 in hexadecimal"],
 	} {
-		problems := search([]place{{"events", map[string]string{"e": text}}}, forms)
+		problems := search([]place{{"events", map[string]string{"e": text}}}, forms, nil)
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.HasSuffix(p, "("+name+")") }) {
 			t.Errorf("%s: got %q", name, problems)
 		}
 	}
-	if got := search([]place{{"events", map[string]string{"e": "a short line"}}}, forms); len(got) != 0 {
+	if got := search([]place{{"events", map[string]string{"e": "a short line"}}}, forms, nil); len(got) != 0 {
 		t.Errorf("got %q", got)
 	}
-	if got := search([]place{{"events", nil}}, forms); len(got) != 1 {
+	empty := []place{{"alerts", nil}, {"events", nil}, {"metrics", nil}}
+	if diff := cmp.Diff([]string{"nothing to search in: events", "nothing to search in: metrics"},
+		search(empty, forms, []string{"alert-slack", "events"})); diff != "" {
+		t.Error(diff)
+	}
+	if got := search([]place{{"events", nil}}, forms, nil); len(got) != 1 {
 		t.Errorf("an empty place gives %q", got)
 	}
 }
@@ -80,11 +85,13 @@ func TestConfigMapText(t *testing.T) {
 }
 
 func TestCompareRights(t *testing.T) {
-	got, want := rightSet{}, rightSet{}
-	want.addExpected([]expectedRule{
+	got := rightSet{}
+	required, permitted := tableRights([]expectedRule{
 		{Resources: []string{"configmaps", "secrets"}, Verbs: []string{"get", "list"}},
 		{Group: "batch", Resources: []string{"jobs"}, Verbs: []string{"create"}},
+		{Resources: []string{"events", "pods"}, Verbs: []string{"get"}, Optional: true},
 	})
+	got.add([]string{""}, []string{"events"}, nil, []string{"get", "list"})
 	got.add([]string{""}, []string{"configmaps"}, nil, []string{"get", "list"})
 	got.add([]string{""}, []string{"secrets"}, []string{"registry"}, []string{"get", "delete"})
 	got.add([]string{"*"}, []string{"*"}, nil, []string{"*"})
@@ -94,7 +101,8 @@ func TestCompareRights(t *testing.T) {
 		"namespace a: missing right: list secrets",
 		"namespace a: right that is not in the table: * *.*",
 		"namespace a: right that is not in the table: delete secrets registry",
-	}, compareRights("a", got, want)); diff != "" {
+		"namespace a: right that is not in the table: list events",
+	}, compareRights("a", got, required, permitted)); diff != "" {
 		t.Error(diff)
 	}
 }

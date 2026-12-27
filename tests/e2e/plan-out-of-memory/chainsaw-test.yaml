@@ -1,0 +1,80 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: plan-out-of-memory
+spec:
+  description: >-
+    A plan Job that stops at its memory limit is a failed run with the reason
+    PlanFailed. The controller does not report drift.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  useMemory: true
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Failed
+    - name: wait for the Context to show the failure
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: status
+              value: 'False'
+            - name: reason
+              value: PlanFailed
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml
+    - name: check that there is no drift
+      use:
+        template: ../steps/no-drift.yaml
+    - name: check that the kernel stopped the plan
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[?spec.contextRef.generation == `1`] | [0])
+        - command:
+            env:
+              - name: JOB
+                value: ($run.status.plan.name)
+            entrypoint: kubectl
+            args: [get, pods, --namespace=$NAMESPACE, --selector=batch.kubernetes.io/job-name=$JOB, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: pod
+                value: (json_parse($stdout).items[0])
+        # The reason is Error, with exit code 137, when the kernel stops a child
+        # of the first process.
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: ($pod.metadata.name)
+              (status.containerStatuses[0].state.terminated | exitCode == `137` || reason == 'OOMKilled'): true

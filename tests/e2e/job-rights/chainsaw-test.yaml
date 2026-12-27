@@ -1,0 +1,249 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: job-rights
+spec:
+  description: >-
+    The controller, the plan Job, and the apply Job have the rights in the
+    tables controller.yaml, plan.yaml, and apply.yaml, and no other right. The
+    plan Job writes nothing, and reads only the Secrets that windsor wrote and
+    the registry Secret that the blueprint names. No Job can write a Run.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                  writeSecrets: true
+    - name: set up Secrets that no Job may read
+      try:
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: not-from-windsor
+                namespace: apps
+        - create:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: other-registry
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to end
+      use:
+        template: ../steps/wait-run.yaml
+    - name: compare the rights with the tables
+      try:
+        - command:
+            entrypoint: kubectl
+            args: [get, runs.windsorcli.dev, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: run
+                value: (json_parse($stdout).items[0])
+        - command:
+            entrypoint: kubectl
+            args: [get, jobs, --namespace=$NAMESPACE, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: plan
+                value: (json_parse($stdout).items[?metadata.name == $run.status.plan.name] | [0].spec.template.spec.serviceAccountName)
+              - name: apply
+                value: (json_parse($stdout).items[?metadata.name == $run.status.apply.name] | [0].spec.template.spec.serviceAccountName)
+        - command:
+            entrypoint: kubectl
+            args: [get, pods, --namespace=$NAMESPACE, --selector=e2e.windsorcli.dev/controller=true, --output=json]
+            skipLogOutput: true
+            outputs:
+              - name: controller
+                value: (json_parse($stdout).items[0].spec.serviceAccountName)
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($controller)
+            entrypoint: probe
+            args: [rights, --as, 'system:serviceaccount:$NAMESPACE:$ACCOUNT', --expect, controller.yaml]
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: probe
+            args: [rights, --as, 'system:serviceaccount:$NAMESPACE:$ACCOUNT', --expect, plan.yaml]
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($apply)
+            entrypoint: probe
+            args: [rights, --as, 'system:serviceaccount:$NAMESPACE:$ACCOUNT', --expect, apply.yaml]
+        # The API server refuses or permits the requests as in the tables.
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secret, app-token, --namespace=apps, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              ($error == null): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secret, not-from-windsor, --namespace=apps, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secrets, --namespace=apps, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secret, registry, --namespace=$NAMESPACE, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              ($error == null): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secret, other-registry, --namespace=$NAMESPACE, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secret, smoke-secrets-1, --namespace=$NAMESPACE, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [get, secrets, --namespace=$NAMESPACE, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [create, configmap, e2e, --namespace=apps, --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [annotate, configmap, settings, e2e=true, --namespace=apps, --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [delete, configmap, settings, --namespace=apps, --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [patch, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --type=merge, '--patch={"metadata": {"labels": {"e2e": "true"}}}', --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [patch, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --type=merge, '--patch={"metadata": {"labels": {"e2e": "true"}}}', --dry-run=server, --subresource=status, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($plan)
+            entrypoint: kubectl
+            args: [delete, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($apply)
+            entrypoint: kubectl
+            args: [patch, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --type=merge, '--patch={"metadata": {"labels": {"e2e": "true"}}}', --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($apply)
+            entrypoint: kubectl
+            args: [patch, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --type=merge, '--patch={"metadata": {"labels": {"e2e": "true"}}}', --dry-run=server, --subresource=status, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true
+        - command:
+            env:
+              - name: RUN
+                value: ($run.metadata.name)
+              - name: ACCOUNT
+                value: ($apply)
+            entrypoint: kubectl
+            args: [delete, runs.windsorcli.dev, $RUN, --namespace=$NAMESPACE, --dry-run=server, --as=system:serviceaccount:$NAMESPACE:$ACCOUNT]
+            skipLogOutput: true
+            check:
+              (contains($stderr, 'orbidden')): true

@@ -1,0 +1,63 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: outcome-too-new
+spec:
+  description: >-
+    An outcome document with a schema version that the controller does not know
+    fails the run, and the message has both versions.
+  steps:
+    - name: set up the controller
+      use:
+        template: ../steps/install-controller.yaml
+    - name: set up the script
+      use:
+        template: ../steps/script.yaml
+        with:
+          bindings:
+            - name: script
+              value: |
+                cluster:
+                  objects:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      metadata: {name: settings, namespace: apps}
+                      data: {version: v1}
+                plan:
+                  patch:
+                    schemaVersion: 99
+    - name: set up the handoff
+      use:
+        template: ../steps/hand-off.yaml
+    - name: wait for the run to fail
+      use:
+        template: ../steps/wait-run.yaml
+        with:
+          bindings:
+            - name: phase
+              value: Failed
+    - name: wait for the Context to show the failure
+      use:
+        template: ../steps/wait-ready.yaml
+        with:
+          bindings:
+            - name: status
+              value: 'False'
+            - name: reason
+              value: PlanFailed
+            - name: message
+              value: '99'
+    - name: check that the message has the known version
+      try:
+        - assert:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Context
+              metadata:
+                name: smoke
+              status:
+                (conditions[?type == 'Ready'] | [0]):
+                  (regex_match('(^|[^0-9.])1([^0-9]|$)', message || '')): true
+    - name: check that nothing changed
+      use:
+        template: ../steps/nothing-applied.yaml

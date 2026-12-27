@@ -13,13 +13,17 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/windsorcli/controller/api/v1alpha1"
+	"github.com/windsorcli/controller/tests/e2e/internal/suite"
 )
 
 // minLine is the length from which windsor masks one line of a value.
@@ -66,12 +70,23 @@ type place struct {
 	texts map[string]string
 }
 
+// testOf has the test of the function that fills a place. The controller gets
+// alerts and metrics in later changes than its first runs, so the place can be
+// empty while that test is pending.
+var testOf = map[string]string{"alerts": "alert-slack", "metrics": "metrics"}
+
+// mayBeEmpty reports whether the place needs no item.
+func mayBeEmpty(place string, pending []string) bool {
+	test, ok := testOf[place]
+	return ok && slices.Contains(pending, test)
+}
+
 // search returns a line for each item that has a form of the value, and for
-// each place with no item.
-func search(places []place, forms map[string]string) []string {
+// each place with no item that must have one.
+func search(places []place, forms map[string]string, pending []string) []string {
 	var problems []string
 	for _, place := range places {
-		if len(place.texts) == 0 {
+		if len(place.texts) == 0 && !mayBeEmpty(place.name, pending) {
 			problems = append(problems, "nothing to search in: "+place.name)
 		}
 		for item, text := range place.texts {
@@ -85,25 +100,38 @@ func search(places []place, forms map[string]string) []string {
 	return problems
 }
 
-func (p *prober) leaks(ctx context.Context, path string) error {
+func (p *prober) leaks(ctx context.Context, path, pendingPath string, timeout time.Duration) error {
 	value, err := os.ReadFile(path) //nolint:gosec // The path is an argument of the command.
 	if err != nil {
 		return err
 	}
-	places, err := p.places(ctx)
+	pending, err := suite.LoadPending(pendingPath)
 	if err != nil {
+		return err
+	}
+	// An alert can arrive some seconds after the run that causes it.
+	var places []place
+	err = wait.PollUntilContextTimeout(ctx, time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+		if places, err = p.places(ctx, pending); err != nil {
+			return false, err
+		}
+		return !slices.ContainsFunc(places, func(place place) bool {
+			return len(place.texts) == 0 && !mayBeEmpty(place.name, pending)
+		}), nil
+	})
+	if err != nil && !wait.Interrupted(err) {
 		return err
 	}
 	for _, place := range places {
 		_, _ = fmt.Fprintf(p.stdout, "Searched %s: %d\n", place.name, len(place.texts))
 	}
-	if problems := search(places, encodings(strings.TrimSuffix(string(value), "\n"))); len(problems) != 0 {
+	if problems := search(places, encodings(strings.TrimSuffix(string(value), "\n")), pending); len(problems) != 0 {
 		return errors.New(strings.Join(problems, "\n"))
 	}
 	return nil
 }
 
-func (p *prober) places(ctx context.Context) ([]place, error) {
+func (p *prober) places(ctx context.Context, pending []string) ([]place, error) {
 	var places []place
 	for _, resource := range []string{"contexts", "runs"} {
 		list, err := p.dynamic.Resource(v1alpha1.GroupVersion.WithResource(resource)).Namespace(p.namespace).List(ctx, metav1.ListOptions{})
@@ -138,7 +166,7 @@ func (p *prober) places(ctx context.Context) ([]place, error) {
 	}
 
 	metrics, err := p.scrape(ctx)
-	if err != nil {
+	if err != nil && !mayBeEmpty("metrics", pending) {
 		return nil, err
 	}
 	places = append(places, place{"metrics", metrics})
@@ -170,7 +198,10 @@ func (p *prober) logs(ctx context.Context, selector string) (map[string]string, 
 	}
 	texts := map[string]string{}
 	for _, pod := range pods {
-		for _, container := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+		for _, container := range append(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses...) {
+			if container.State.Waiting != nil {
+				continue
+			}
 			data, err := p.client.CoreV1().Pods(p.namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: container.Name}).DoRaw(ctx)
 			if err != nil {
 				return nil, err

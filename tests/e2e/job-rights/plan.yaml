@@ -1,0 +1,14 @@
+# The complete rights of the ServiceAccount of a plan Job, after a run applied the
+# Secret app-token.
+cluster:
+  - {group: kustomize.toolkit.fluxcd.io, resources: [kustomizations], verbs: [get, list]}
+  - {group: source.toolkit.fluxcd.io, resources: [gitrepositories, ocirepositories], verbs: [get, list]}
+  - {group: source.toolkit.fluxcd.io, resources: [buckets, externalartifacts, helmcharts, helmrepositories], verbs: [get, list], optional: true}
+  - {resources: [namespaces, configmaps], verbs: [get, list]}
+namespaces:
+  system-gitops:
+    - {resources: [secrets], names: [registry], verbs: [get]}
+  apps:
+    - {resources: [secrets], names: [app-token], verbs: [get]}
+  default: []
+  kube-system: []
