@@ -15,14 +15,16 @@ composition and the apply, so this repo MUST NOT implement them again.
 | `internal/engine` | The rules and phases of a run |
 | `internal/engine/enginetest` | The contract tests for a `Store` and a `Runner` |
 | `internal/engine/memory`, `internal/engine/local` | A store in memory and a runner with local processes, for tests only |
+| `internal/exchange` | The HTTPS endpoint of the controller that a run's container uses, and its client |
 | `internal/kube` | The engine's storage and command execution on Kubernetes |
 | `internal/runner` | The program in a run's container |
+| `internal/runner/runnertest` | An endpoint and a runner of real processes, for tests only |
 | `tests/e2e` | The tests against a cluster, and the stub `windsor` they use |
 
-`internal/engine` and `internal/runner` MUST NOT import a Kubernetes
-package (`k8s.io`, `sigs.k8s.io`, Flux, or another Kubernetes API
-module), `api`, or `internal/kube`. The `no-kubernetes` rule in
-`.golangci.yaml` enforces this.
+`internal/engine`, `internal/exchange`, and `internal/runner` MUST NOT
+import a Kubernetes package (`k8s.io`, `sigs.k8s.io`, Flux, or another
+Kubernetes API module), `api`, or `internal/kube`. The `no-kubernetes`
+rule in `.golangci.yaml` enforces this.
 
 ## Commands
 
@@ -46,8 +48,8 @@ Each `Store` MUST pass `enginetest.TestStore`, and each `Runner` MUST pass
 `enginetest.TestRunner`. A new adapter calls them from its own `_test.go`
 file; `internal/engine/memory/store_test.go` is an example. When the engine
 starts to rely on a new behavior of an adapter, add it to these tests. Only a
-test may import `enginetest`, `memory`, or `local`. The `test-only` rule in
-`.golangci.yaml` enforces this.
+test may import `enginetest`, `memory`, `local`, or `runnertest`. The
+`test-only` rule in `.golangci.yaml` enforces this.
 
 ### Tests against a cluster
 
