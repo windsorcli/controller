@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 )
 
@@ -96,6 +97,29 @@ type Input struct {
 	Secrets Values
 	// Plan is the document of the plan to apply. It is empty for a plan command.
 	Plan []byte
+}
+
+// WrittenSecrets returns the names of the Secrets that windsor can have in the
+// cluster after an apply with this input. An apply that did not succeed can have
+// left those of the last apply that did. An error has no secret value in it.
+func (i Input) WrittenSecrets(applied bool) ([]ObjectName, error) {
+	var names []ObjectName
+	if len(i.Secrets) > 0 {
+		var err error
+		if names, err = secretNames(i.Secrets); err != nil {
+			return nil, err
+		}
+	}
+	if applied {
+		return names, nil
+	}
+	var doc struct {
+		PreviousSecrets []ObjectName `json:"previousSecrets"`
+	}
+	if err := json.Unmarshal(i.Document, &doc); err != nil {
+		return nil, errors.New("the input.json is not valid")
+	}
+	return sortedNames(append(names, doc.PreviousSecrets...)), nil
 }
 
 // Report is how a command ended.

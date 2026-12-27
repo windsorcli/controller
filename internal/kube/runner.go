@@ -103,11 +103,20 @@ func NewRunner(c client.Client, namespace string, o JobOptions) *Runner {
 	return &Runner{client: c, namespace: namespace, options: o}
 }
 
-// Start implements [engine.Runner]. The run of the command MUST exist.
+// Start implements [engine.Runner]. The run of the command MUST exist. Before a
+// plan it lets the Job read the Secrets of the sources in the blueprint, because
+// windsor signs in to a registry with them.
 func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 	var run v1alpha1.Run
 	if err := r.client.Get(ctx, r.key(c.Run), &run); err != nil {
 		return "", storeError(err, "read the run %s", c.Run)
+	}
+	if c.Kind == engine.CommandPlan {
+		account := engine.ObjectName{Namespace: r.namespace, Name: r.options.PlanServiceAccount}
+		names := registrySecrets(&run.Spec.Input.Blueprint)
+		if err := permit(ctx, r.client, r.key(registryRole), names, account); err != nil {
+			return "", err
+		}
 	}
 	job := r.job(c, &run)
 	err := storeError(r.client.Create(ctx, job), "create the Job %s", c.Name)
@@ -312,6 +321,17 @@ func (r *Runner) job(c engine.Command, run *v1alpha1.Run) *batchv1.Job {
 		owner               = ownedBy(run)
 	)
 	owner.Controller = &yes
+	args := []string{
+		"--controller=" + r.options.Endpoint,
+		"--run=" + c.Run,
+		"--step=" + string(c.Kind),
+		"--token-file=" + path.Join(controllerDir, tokenFile),
+		"--ca-file=" + path.Join(controllerDir, caFile),
+		"--work-dir=" + workDir,
+	}
+	if c.Kind == engine.CommandApply {
+		args = append(args, "--plan-service-account="+r.key(r.options.PlanServiceAccount).String())
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace:       r.namespace,
@@ -344,15 +364,8 @@ func (r *Runner) job(c engine.Command, run *v1alpha1.Run) *batchv1.Job {
 					Containers: []corev1.Container{{
 						Name:  containerName,
 						Image: r.options.Image,
-						Args: []string{
-							"--controller=" + r.options.Endpoint,
-							"--run=" + c.Run,
-							"--step=" + string(c.Kind),
-							"--token-file=" + path.Join(controllerDir, tokenFile),
-							"--ca-file=" + path.Join(controllerDir, caFile),
-							"--work-dir=" + workDir,
-						},
-						Env: []corev1.EnvVar{{Name: "HOME", Value: workDir}},
+						Args:  args,
+						Env:   []corev1.EnvVar{{Name: "HOME", Value: workDir}},
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU:    resource.MustParse("100m"),

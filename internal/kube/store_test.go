@@ -72,12 +72,17 @@ func TestPlanGoesWithItsRun(t *testing.T) {
 // createRun stores a run that refers to a context that does not exist.
 func createRun(t *testing.T, store engine.Store, name string) engine.Run {
 	t.Helper()
+	return createRunOf(t, store, name, `{"sources":[{"name":"core","url":"oci://registry.test/core","digest":"sha256:`+strings.Repeat("0", 64)+`"}]}`)
+}
+
+func createRunOf(t *testing.T, store engine.Store, name, blueprint string) engine.Run {
+	t.Helper()
 	run, err := store.CreateRun(t.Context(), engine.Run{Name: name, Spec: engine.RunSpec{
 		Context: engine.ContextReference{Name: "prod", UID: "1234", Generation: 1},
 		Trigger: engine.TriggerHandoff,
 		Input: engine.RunInput{
 			ID:        "w1a2b3c4",
-			Blueprint: json.RawMessage(`{"sources":[{"name":"core","url":"oci://registry.test/core","digest":"sha256:` + strings.Repeat("0", 64) + `"}]}`),
+			Blueprint: json.RawMessage(blueprint),
 		},
 	}})
 	if err != nil {

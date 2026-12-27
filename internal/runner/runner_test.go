@@ -47,6 +47,39 @@ type behavior struct {
 	Orphan string
 	// Started is a file that the stand-in makes when it starts.
 	Started string
+	// Rights is a file that gets the rights of the plan Job.
+	Rights string
+	// RightsAway makes the first try to give the rights fail, and RightsRefused
+	// makes each try fail. The error of a refusal ends the tries.
+	RightsAway, RightsRefused bool
+}
+
+// rights are the arguments of a [runner.PlanRights].
+type rights struct {
+	Kubeconfig string
+	Account    engine.ObjectName
+	Secrets    []engine.ObjectName
+}
+
+func rightsOf(data string) runner.PlanRights {
+	var b behavior
+	if err := json.Unmarshal([]byte(data), &b); err != nil {
+		panic(err)
+	}
+	return func(_ context.Context, kubeconfig []byte, account engine.ObjectName, secrets []engine.ObjectName) error {
+		if b.RightsRefused {
+			return fmt.Errorf("no rights: %w", engine.ErrRefused)
+		}
+		if b.RightsAway {
+			b.RightsAway = false
+			return errors.New("the API server is away")
+		}
+		got, err := json.Marshal(rights{Kubeconfig: string(kubeconfig), Account: account, Secrets: secrets})
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(b.Rights, got, 0o600)
+	}
 }
 
 // view is what the stand-in for windsor finds.
@@ -69,7 +102,7 @@ func TestMain(m *testing.M) {
 	case len(os.Args) > 2 && os.Args[2] == "kustomize":
 		os.Exit(standIn(data))
 	default:
-		os.Exit(runner.Main(os.Args[1:], os.Stdout, os.Stderr))
+		os.Exit(runner.Main(os.Args[1:], os.Stdout, os.Stderr, rightsOf(data)))
 	}
 }
 
@@ -501,6 +534,64 @@ func TestNoOutcome(t *testing.T) {
 	}
 }
 
+// TestPlanRights wants the rights to be there before the controller has the
+// outcome of the apply, because the next plan can start then.
+func TestPlanRights(t *testing.T) {
+	var (
+		document = []byte(`{"result":"any"}`)
+		token    = engine.ObjectName{Namespace: "apps", Name: "token"}
+		old      = engine.ObjectName{Namespace: "apps", Name: "old"}
+		account  = engine.ObjectName{Namespace: "system-gitops", Name: "windsor-plan"}
+	)
+	for name, test := range map[string]struct {
+		kind    engine.CommandKind
+		b       behavior
+		exit    int
+		want    []engine.ObjectName
+		problem string
+	}{
+		"applied":     {kind: engine.CommandApply, b: behavior{Behavior: enginetest.Behavior{Outcome: document}}, want: []engine.ObjectName{token}},
+		"failed":      {kind: engine.CommandApply, b: behavior{Behavior: enginetest.Behavior{Outcome: document, ExitCode: 1}}, exit: runner.ExitFailed, want: []engine.ObjectName{old, token}},
+		"no outcome":  {kind: engine.CommandApply, exit: runner.ExitNoOutcome, want: []engine.ObjectName{old, token}},
+		"server away": {kind: engine.CommandApply, b: behavior{Behavior: enginetest.Behavior{Outcome: document}, RightsAway: true}, want: []engine.ObjectName{token}, problem: "the API server did not accept"},
+		"refused":     {kind: engine.CommandApply, b: behavior{Behavior: enginetest.Behavior{Outcome: document}, RightsRefused: true}, problem: "cannot read each Secret"},
+		"plan":        {kind: engine.CommandPlan, b: behavior{Behavior: enginetest.Behavior{Outcome: document}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			test.b.Rights = filepath.Join(t.TempDir(), "rights")
+			f := newFixture(t, test.kind, test.b, "--plan-service-account=system-gitops/windsor-plan")
+			f.exchange.input.Document = []byte(`{"schemaVersion": 1, "previousSecrets": [{"namespace": "apps", "name": "old"}]}`)
+			f.exchange.input.Secrets = engine.Values(`{"schemaVersion": 1, "secrets": [{"name": "token", "namespaces": ["apps"], "data": {"key": "` + secret + `"}}]}`)
+			p := f.start()
+			f.wantExit(p, test.exit)
+			if test.b.Outcome != nil {
+				f.wantReports(engine.Report{ExitCode: test.b.ExitCode, Document: document})
+			}
+			if test.problem != "" {
+				f.waitForOutput(p, test.problem)
+			}
+
+			data, err := os.ReadFile(test.b.Rights)
+			if test.want == nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the plan Job got the rights %s (%v), want none", data, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got rights
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Account != account || !slices.Equal(got.Secrets, test.want) || got.Kubeconfig == "" {
+				t.Errorf("the rights are %+v, want %v for %v", got, test.want, account)
+			}
+		})
+	}
+}
+
 // TestSignal wants the outcome that windsor writes after the signal.
 func TestSignal(t *testing.T) {
 	f := newFixture(t, engine.CommandApply, behavior{Gate: filepath.Join(t.TempDir(), "never")})
@@ -580,6 +671,7 @@ func TestUsage(t *testing.T) {
 		"no step":        {[]string{"--run", "prod-1"}, runner.ExitUsage, "step"},
 		"another step":   {[]string{"--run", "prod-1", "--step", "destroy"}, runner.ExitUsage, "destroy"},
 		"no TLS":         {[]string{"--run", "prod-1", "--step", "plan", "--controller", "http://localhost"}, runner.ExitUsage, "https"},
+		"wrong account":  {[]string{"--run", "prod-1", "--step", "apply", "--plan-service-account", "windsor-plan"}, runner.ExitUsage, "namespace/name"},
 		"more arguments": {[]string{"--run", "prod-1", "--step", "plan", "more"}, runner.ExitUsage, `"more"`},
 	} {
 		t.Run(name, func(t *testing.T) {

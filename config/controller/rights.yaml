@@ -7,38 +7,46 @@ rules:
     resources: [contexts]
     verbs: [get, list, watch]
   - apiGroups: [windsorcli.dev]
-    resources: [runs]
-    verbs: [get, list, watch, create]
-  - apiGroups: [windsorcli.dev]
-    resources: [contexts/status, runs/status]
+    resources: [contexts/status]
     verbs: [patch]
+  - apiGroups: [windsorcli.dev]
+    resources: [approvals]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [windsorcli.dev]
+    resources: [runs, runs/status]
+    verbs: [get, list, watch, create, patch, delete]
   # The controller stops a Job with a patch of spec.suspend.
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, watch, create, patch]
+    verbs: [get, list, watch, create, patch, delete]
   - apiGroups: ['']
     resources: [pods]
     verbs: [get, list, watch]
-  # A Context names its handoff Secret, so the controller never lists Secrets.
-  - apiGroups: ['']
-    resources: [configmaps, secrets]
-    verbs: [get, create]
-  - apiGroups: ['']
-    resources: [configmaps]
-    resourceNames: [windsor-controller-ca]
-    verbs: [delete]
   - apiGroups: ['']
     resources: [secrets]
-    resourceNames: [windsor-controller-tls]
-    verbs: [delete]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: ['']
+    resources: [configmaps]
+    verbs: [get, list, create, delete]
+  # The controller lets the plan Job read the Secrets of the sources in the
+  # blueprint. The API server accepts this Role only while the controller can
+  # get these Secrets.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [windsor-plan-registry]
+    verbs: [get, patch, delete]
+  # The Lease of the leader election. A right to create cannot have a name.
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [create]
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     resourceNames: [windsor-controller]
-    verbs: [get, update, patch]
-  - apiGroups: ['', events.k8s.io]
+    verbs: [get, update]
+  - apiGroups: ['']
     resources: [events]
     verbs: [create, patch]
 ---
@@ -60,6 +68,12 @@ kind: ClusterRole
 metadata:
   name: windsor-controller
 rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, watch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories]
+    verbs: [get, list, watch]
   - apiGroups: [authentication.k8s.io]
     resources: [tokenreviews]
     verbs: [create]
@@ -77,14 +91,23 @@ subjects:
     name: windsor-controller
     namespace: system-gitops
 ---
+# The plan Job changes nothing. It reads Secrets only through the Role
+# windsor-plan-registry, which the controller writes, and the Roles
+# windsor-plan-secrets, which the apply Job writes.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: windsor-plan
 rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories]
+    verbs: [get, list]
   - apiGroups: ['']
-    resources: [configmaps]
-    verbs: [get]
+    resources: [namespaces, configmaps]
+    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -100,21 +123,39 @@ subjects:
     namespace: system-gitops
 ---
 # A blueprint can write a Secret in any namespace, so whoever controls the apply
-# Job controls the cluster. The API server answers a patch with the complete
-# object, so the Job can read each Secret whose name it knows, also
-# windsor-controller-tls. It can also create a token Secret for any
-# ServiceAccount.
+# Job controls the cluster. The Job can read every Secret, also
+# windsor-controller-tls, and it can create a token Secret for any ServiceAccount.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: windsor-apply
 rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories]
+    verbs: [get, list, create, patch, delete]
   - apiGroups: ['']
-    resources: [configmaps]
+    resources: [configmaps, secrets]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: ['']
+    resources: [namespaces]
     verbs: [get, create, patch]
-  - apiGroups: ['']
-    resources: [secrets]
-    verbs: [create, patch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list, patch]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, patch]
+  # The Job lets the plan Job read the Secrets that windsor wrote.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [windsor-plan-secrets]
+    verbs: [get, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
