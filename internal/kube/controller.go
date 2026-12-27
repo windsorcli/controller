@@ -107,8 +107,10 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 	// cluster.local. The DNS search list of a pod adds it.
 	host := fmt.Sprintf("%s.%s.svc", o.Service, o.Namespace)
 	o.Job.Endpoint, o.Job.CAConfigMap = "https://"+host, caConfigMap
+	store := NewStore(direct, o.Namespace)
+	store.RecordEvents(m.GetEventRecorder("windsor-controller"))
 	e := engine.New(engine.Options{
-		Store:           NewStore(direct, o.Namespace),
+		Store:           store,
 		Runner:          NewRunner(direct, o.Namespace, o.Job),
 		Logger:          o.Log,
 		GitopsNamespace: o.Namespace,
