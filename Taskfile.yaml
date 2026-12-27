@@ -60,7 +60,7 @@ tasks:
         for cmd in controller runner; do
           {
             echo "package main"
-            printf '\nimport _ "github.com/windsorcli/controller/internal/engine/%s"\n' memory local enginetest
+            printf '\nimport _ "github.com/windsorcli/controller/internal/%s"\n' engine/memory engine/local engine/enginetest runner/runnertest
           } > "cmd/$cmd/importprobe.go"
         done
         # depguard alone skips type checking, so the probe needs no k8s.io module in go.mod.
@@ -70,8 +70,8 @@ tasks:
           echo "$out" | grep -q "internal/$pkg/importprobe.go.*(depguard)" || { echo "Lint accepts a Kubernetes import in internal/$pkg. Fix the depguard rule in .golangci.yaml."; exit 1; }
         done
         for cmd in controller runner; do
-          for pkg in memory local enginetest; do
-            echo "$out" | grep -q "cmd/$cmd/importprobe.go.*internal/engine/$pkg.*(depguard)" || { echo "Lint accepts an import of internal/engine/$pkg in cmd/$cmd. Fix the depguard rule in .golangci.yaml."; exit 1; }
+          for pkg in engine/memory engine/local engine/enginetest runner/runnertest; do
+            echo "$out" | grep -q "cmd/$cmd/importprobe.go.*internal/$pkg.*(depguard)" || { echo "Lint accepts an import of internal/$pkg in cmd/$cmd. Fix the depguard rule in .golangci.yaml."; exit 1; }
           done
         done
 
