@@ -455,7 +455,7 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 	if n := len(decision.holds); n > 0 {
 		r.Status.Holds = decision.holds
 		return e.move(ctx, r, PhaseHeld, ReasonHeld,
-			fmt.Sprintf("the plan waits for an approval, number of holds: %d. To approve it, run windsor approve %s", n, r.Name))
+			fmt.Sprintf("the plan waits for an approval, number of holds: %d. To approve it, run windsor approve %s. A newer input replaces this run", n, r.Name))
 	}
 	r.Status.Apply = &CommandStatus{Name: commandName(r.Name, CommandApply)}
 	return e.move(ctx, r, PhaseApplying, ReasonApplying, "windsor applies the plan")
