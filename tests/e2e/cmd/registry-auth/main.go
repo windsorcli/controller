@@ -1,6 +1,7 @@
 // Command registry-auth makes a password for the registry of the test cluster.
-// It prints the Secrets with the password as YAML, and writes a Docker
-// configuration file for the programs on this host.
+// It prints the Secrets with the password as YAML, writes a Docker
+// configuration file for the programs on this host, and writes the containerd
+// configuration with which the node of the cluster pulls images.
 package main
 
 import (
@@ -40,18 +41,20 @@ type dockerConfig struct {
 func main() {
 	host := flag.String("host", "", "the address of the registry on this host, such as localhost:5000")
 	dir := flag.String("docker-config", "", "the directory for config.json")
+	node := flag.String("node-registry", "", "the URL of the registry from the node, such as http://node:30500")
+	hosts := flag.String("hosts-file", "", "the hosts.toml of containerd to write, for the registry at --host")
 	flag.Parse()
-	if *host == "" || *dir == "" || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "Usage: registry-auth --host <address> --docker-config <directory>")
+	if *host == "" || *dir == "" || *node == "" || *hosts == "" || flag.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "Usage: registry-auth --host <address> --docker-config <directory> --node-registry <url> --hosts-file <file>")
 		os.Exit(2)
 	}
-	if err := run(*host, *dir, os.Stdout); err != nil {
+	if err := run(*host, *dir, *node, *hosts, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "registry-auth:", err)
 		os.Exit(1)
 	}
 }
 
-func run(host, dir string, stdout io.Writer) error {
+func run(host, dir, node, hosts string, stdout io.Writer) error {
 	password := rand.Text()
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -68,6 +71,12 @@ func run(host, dir string, stdout io.Writer) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), config, 0o600); err != nil {
+		return err
+	}
+
+	// The node has no name for host, so containerd sends the pull to node.
+	toml := fmt.Sprintf("server = %q\n\n[host.%q.header]\n  Authorization = %q\n", node, node, "Basic "+newAuth(password).Auth)
+	if err := os.WriteFile(hosts, []byte(toml), 0o600); err != nil {
 		return err
 	}
 

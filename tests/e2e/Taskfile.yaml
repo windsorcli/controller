@@ -33,9 +33,14 @@ tasks:
       - kind create cluster --name "{{.E2E_CLUSTER}}" --config tests/e2e/cluster/kind.yaml --kubeconfig "{{.E2E_KUBECONFIG}}" --wait 3m
       - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f tests/e2e/cluster/namespaces.yaml -f config/crd
       - |
-        host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
-        "{{.E2E_DIR}}/registry-auth" --host "localhost:${host##*:}" --docker-config "{{.E2E_DIR}}/docker" |
+        node="{{.E2E_CLUSTER}}-control-plane"
+        host="$(docker port "$node" 30500/tcp)"
+        registry="localhost:${host##*:}"
+        "{{.E2E_DIR}}/registry-auth" --host "$registry" --docker-config "{{.E2E_DIR}}/docker" \
+          --node-registry "http://$node:30500" --hosts-file "{{.E2E_DIR}}/hosts.toml" |
           kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f -
+        docker exec "$node" mkdir -p "/etc/containerd/certs.d/$registry"
+        docker cp "{{.E2E_DIR}}/hosts.toml" "$node:/etc/containerd/certs.d/$registry/hosts.toml"
       - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" apply -f tests/e2e/cluster/registry.yaml
       - aqua exec -- flux --kubeconfig "{{.E2E_KUBECONFIG}}" install --namespace=system-gitops --components=source-controller,kustomize-controller
       - kubectl --kubeconfig "{{.E2E_KUBECONFIG}}" --namespace registry rollout status deployment/registry --timeout 3m
@@ -49,6 +54,17 @@ tasks:
       - docker build --file tests/e2e/Dockerfile --target stub --tag windsor-stub:dev .
       - docker build --file tests/e2e/Dockerfile --target runner --tag runner-stub:dev .
       - kind load docker-image controller:dev windsor-stub:dev runner-stub:dev --name "{{.E2E_CLUSTER}}"
+      # The package for install-from-package, with the stub in the runner image.
+      # DOCKER_CONFIG has the sign-in of the registry. It hides the context and
+      # the plugins of the user's configuration, so both are passed on.
+      - |
+        host="$(docker port "{{.E2E_CLUSTER}}-control-plane" 30500/tcp)"
+        daemon="$(docker context inspect --format '{{"{{.Endpoints.docker.Host}}"}}')"
+        plugins="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
+        if [ -d "$plugins" ]; then ln -sfn "$plugins" "{{.E2E_DIR}}/docker/cli-plugins"; fi
+        DOCKER_HOST="$daemon" DOCKER_CONFIG="{{.E2E_DIR}}/docker" \
+          "{{.TASK_EXE}}" publish REGISTRY="localhost:${host##*:}" VERSION=e2e \
+          RUNNER_DOCKERFILE=tests/e2e/Dockerfile OUT="{{.E2E_DIR}}/package"
       - rm -f "{{.E2E_DIR}}/report.json"
       # The exit code of Chainsaw counts the pending tests as failures, so the
       # program suite reads the report and decides.

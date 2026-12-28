@@ -3,10 +3,16 @@ apiVersion: kind.x-k8s.io/v1alpha4
 # With the systemd cgroup driver, systemd can remove the cgroup of a stopped
 # container before containerd reads its count of out-of-memory kills. Kubernetes
 # then gives the reason Error, where a test expects OOMKilled.
+#
+# `task e2e:up` writes under certs.d how containerd reaches the registry of the
+# harness, so that the node can pull images from it by digest.
 containerdConfigPatches:
   - |-
     [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
       SystemdCgroup = false
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
 kubeadmConfigPatches:
   - |
     kind: KubeletConfiguration

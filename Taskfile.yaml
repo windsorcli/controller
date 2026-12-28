@@ -95,3 +95,92 @@ tasks:
     cmds:
       - docker build --target controller -t controller:dev .
       - docker build --target runner -t runner:dev .
+
+  # The package is one folder that installs with its root kustomization.yaml.
+  # The folder prometheus is not in it, because it needs the CRDs of the
+  # Prometheus Operator.
+  package:
+    desc: Build the install package into OUT. Set CONTROLLER_IMAGE and RUNNER_IMAGE, each with a digest
+    set: [pipefail]
+    requires:
+      vars: [CONTROLLER_IMAGE, RUNNER_IMAGE]
+    vars:
+      OUT: '{{.OUT | default "bin/package"}}'
+    cmds:
+      - |
+        for image in "{{.CONTROLLER_IMAGE}}" "{{.RUNNER_IMAGE}}"; do
+          echo "$image" | grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$' ||
+            { echo "The image '$image' has no digest. Pass <repository>@sha256:<digest>."; exit 1; }
+        done
+      - rm -rf "{{.OUT}}/crd" "{{.OUT}}/controller" "{{.OUT}}/prometheus" "{{.OUT}}/kustomization.yaml"
+      - mkdir -p "{{.OUT}}/crd"
+      - cp config/crd/*.yaml "{{.OUT}}/crd/"
+      - cp -R config/controller "{{.OUT}}/controller"
+      - if [ -d config/prometheus ]; then cp -R config/prometheus "{{.OUT}}/prometheus"; fi
+      - |
+        image="{{.CONTROLLER_IMAGE}}"
+        {
+          echo 'apiVersion: kustomize.config.k8s.io/v1beta1'
+          echo 'kind: Kustomization'
+          echo 'resources:'
+          for crd in "{{.OUT}}"/crd/*.yaml; do
+            echo "  - crd/${crd##*/}"
+          done
+          cat <<EOF
+          - controller
+        images:
+          - name: controller
+            newName: ${image%@*}
+            digest: ${image#*@}
+        patches:
+          - patch: |-
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: windsor-controller
+                namespace: system-gitops
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: controller
+                        env:
+                          - name: RUNNER_IMAGE
+                            value: "{{.RUNNER_IMAGE}}"
+        EOF
+        } > "{{.OUT}}/kustomization.yaml"
+
+  # Both images come from this checkout, so the controller and the runner that
+  # it starts are from one commit.
+  publish:
+    desc: Push the images and the package to REGISTRY as VERSION
+    set: [pipefail]
+    requires:
+      vars: [REGISTRY, VERSION]
+    vars:
+      # Empty builds for the platform of this host.
+      PLATFORMS: '{{.PLATFORMS | default ""}}'
+      RUNNER_DOCKERFILE: '{{.RUNNER_DOCKERFILE | default "Dockerfile"}}'
+      OUT: '{{.OUT | default "bin/package"}}'
+    cmds:
+      - |
+        commit="$(git rev-parse HEAD)"
+        push() {
+          name="$1" dockerfile="$2" target="$3"
+          ref="{{.REGISTRY}}/$name:{{.VERSION}}"
+          docker buildx build {{if .PLATFORMS}}--platform "{{.PLATFORMS}}"{{end}} \
+            --provenance=false --sbom=false \
+            --label org.opencontainers.image.source=https://github.com/windsorcli/controller \
+            --label "org.opencontainers.image.revision=$commit" \
+            --label "org.opencontainers.image.version={{.VERSION}}" \
+            --build-arg VERSION="{{.VERSION}}" --build-arg COMMIT="$commit" \
+            --file "$dockerfile" --target "$target" --tag "$ref" --push . >&2
+          digest="$(docker buildx imagetools inspect "$ref" --format '{{"{{.Manifest.Digest}}"}}')"
+          echo "{{.REGISTRY}}/$name@$digest"
+        }
+        controller="$(push controller-manager Dockerfile controller)"
+        runner="$(push controller-runner "{{.RUNNER_DOCKERFILE}}" runner)"
+        "{{.TASK_EXE}}" package CONTROLLER_IMAGE="$controller" RUNNER_IMAGE="$runner" OUT="{{.OUT}}"
+        aqua exec -- flux push artifact "oci://{{.REGISTRY}}/controller:{{.VERSION}}" \
+          --path="{{.OUT}}" --source=https://github.com/windsorcli/controller \
+          --revision="{{.VERSION}}@sha1:$commit" --reproducible
