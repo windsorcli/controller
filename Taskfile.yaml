@@ -18,6 +18,7 @@ tasks:
       - task: lint:imports
       - task: lint:generated
       - task: lint:namespace
+      - task: lint:crds
       - task: test
 
   build:
@@ -138,6 +139,44 @@ tasks:
           exit 1
         fi
 
+  lint:crds:
+    desc: Check that Flux keeps only the CRDs and the Approval policy when it removes the install package
+    vars:
+      OUT:
+        sh: mktemp -d
+      DIGEST: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    cmds:
+      - defer: rm -rf {{.OUT}}
+      - task: package
+        vars:
+          CONTROLLER_IMAGE: example.com/controller@{{.DIGEST}}
+          RUNNER_IMAGE: example.com/runner@{{.DIGEST}}
+          OUT: '{{.OUT}}/package'
+      - kubectl kustomize {{.OUT}}/package > {{.OUT}}/render.yaml
+      - |
+        if ! awk -v want="$(ls config/crd/*.yaml | wc -l)" '
+          function end() {
+            if (kind == "CustomResourceDefinition") { crds++; kept += keep }
+            else if (kind ~ /^ValidatingAdmissionPolicy(Binding)?$/ && name == "windsor-approvals") policy += keep
+            else other += keep
+            kind = ""; name = ""; keep = 0; top = ""; sub_ = ""
+          }
+          /^---$/ { end(); next }
+          /^kind: / { kind = $2 }
+          top == "metadata:" && /^  name: / { name = $2 }
+          /^[^ ]/ { top = $1; sub_ = "" }
+          /^  [^ ]/ { sub_ = $1 }
+          top == "metadata:" && sub_ == "annotations:" && /^    kustomize.toolkit.fluxcd.io\/prune: disabled$/ { keep = 1 }
+          END {
+            end()
+            print kept + 0 " of " crds + 0 " CRDs, " policy + 0 " of 2 policy objects and " other + 0 " other objects have the annotation."
+            exit !(crds == want + 0 && kept == crds && policy == 2 && !other)
+          }
+        ' {{.OUT}}/render.yaml; then
+          echo "The install package must have each CRD of config/crd. Give the annotation kustomize.toolkit.fluxcd.io/prune: disabled to each of them, to the policy windsor-approvals and its binding, and to no other object."
+          exit 1
+        fi
+
   images:
     desc: Build the controller and runner images for this host
     cmds:
@@ -181,6 +220,17 @@ tasks:
             newName: ${image%@*}
             digest: ${image#*@}
         patches:
+          # Flux keeps the CRDs when it removes the package, so the Context,
+          # Run and Approval objects stay.
+          - target:
+              kind: CustomResourceDefinition
+            patch: |-
+              apiVersion: apiextensions.k8s.io/v1
+              kind: CustomResourceDefinition
+              metadata:
+                name: crd
+                annotations:
+                  kustomize.toolkit.fluxcd.io/prune: disabled
           - patch: |-
               apiVersion: apps/v1
               kind: Deployment
