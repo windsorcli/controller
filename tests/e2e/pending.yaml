@@ -5,11 +5,6 @@
 - approve-held-run
 - approve-old-run
 - approve-wrong-digest
-- delete-cascade-marked
-- delete-not-shown-held
-- delete-own-object-held
-- delete-same-kind-held
-- delete-shown-applies
 - drift-error-is-not-drift
 - drift-loop
 - drift-no-delete
@@ -17,11 +12,7 @@
 - drift-report
 - drift-secret
 - drift-too-large
-- empty-input-held
-- force-reported
-- git-source-not-checked
 - install-from-package
-- plan-unknown-held
 - real-bootstrap
 - real-destroy
 - real-disconnect
@@ -29,5 +20,3 @@
 - real-one-writer
 - real-upgrade
 - secret-leaves-input
-- source-digest-moved
-- superseded
