@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -176,13 +177,15 @@ func (w *world) next() {
 }
 
 // settle reconciles, runs commands, and moves the clock until nothing is left to
-// do.
+// do before the next drift check.
 func (w *world) settle() {
 	w.Helper()
 	for range 50 {
 		switch result := w.reconcile(); {
 		case result.Command != "":
 			w.finish(result.Command)
+		case w.waitsForCheck(result):
+			return
 		case result.After > 0:
 			w.pass(result.After)
 		default:
@@ -190,6 +193,26 @@ func (w *world) settle() {
 		}
 	}
 	w.Fatal("the engine does not come to rest")
+}
+
+// waitsForCheck is true when only the next drift check is left to do.
+func (w *world) waitsForCheck(result engine.Result) bool {
+	w.Helper()
+	return result.After > 0 && w.time().Add(result.After).Equal(w.checkDue())
+}
+
+// checkDue returns when the next drift check is due after the current run.
+func (w *world) checkDue() time.Time {
+	w.Helper()
+	c := w.context()
+	interval := cmp.Or(c.Spec.Drift.Interval, time.Hour)
+	if r, err := w.store.Run(w.ctx, c.Status.CurrentRun); err == nil {
+		return r.Status.FinishedAt.Add(interval)
+	}
+	if c.Status.LastApplied != nil {
+		return c.Status.LastApplied.Time.Add(interval)
+	}
+	return time.Time{}
 }
 
 func (w *world) write(spec engine.ContextSpec) {
@@ -605,6 +628,11 @@ func (t *tap) Runs(ctx context.Context, contextName string) ([]engine.Run, error
 func (t *tap) UpdateRunStatus(ctx context.Context, r engine.Run) (engine.Run, error) {
 	v, err := t.store.UpdateRunStatus(ctx, r)
 	return tapped(t, "UpdateRunStatus", v, err)
+}
+
+func (t *tap) DeleteRun(ctx context.Context, name string) error {
+	_, err := tapped(t, "DeleteRun", struct{}{}, t.store.DeleteRun(ctx, name))
+	return err
 }
 
 func (t *tap) Approvals(ctx context.Context, run string) ([]engine.Approval, error) {

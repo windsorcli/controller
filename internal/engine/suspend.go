@@ -79,7 +79,7 @@ func (e *Engine) recordSuspended(ctx context.Context, c Context, runs []Run) (ch
 	e.setSuspended(&c, StatusTrue, ReasonSuspended, message)
 	// The suspension ends this run, so its condition Ready would stay as it is.
 	if slices.ContainsFunc(runs, func(r Run) bool {
-		return r.Name == c.Status.CurrentRun && !r.Status.Phase.Finished() && r.Status.Phase != PhaseApplying
+		return r.Name == c.Status.CurrentRun && r.Spec.Trigger == TriggerHandoff && !r.Status.Phase.Finished() && r.Status.Phase != PhaseApplying
 	}) {
 		c.Status.Conditions = setCondition(c.Status.Conditions, Condition{
 			Type: ConditionReady, Status: StatusFalse, ObservedGeneration: c.Generation,
@@ -91,29 +91,37 @@ func (e *Engine) recordSuspended(ctx context.Context, c Context, runs []Run) (ch
 }
 
 // endRuns supersedes the unfinished runs of a suspended context, one in each
-// call. The caller follows a run that applies before it calls endRuns.
-func (e *Engine) endRuns(ctx context.Context, runs []Run) (*Result, error) {
+// call. It leaves the current run when that is a drift check, which changes
+// nothing. The caller follows a run that applies before it calls endRuns. ended
+// is false when there is no run to end.
+func (e *Engine) endRuns(ctx context.Context, c Context, runs []Run) (ended bool, err error) {
 	for _, r := range runs {
+		if r.Name == c.Status.CurrentRun && r.Spec.Trigger == TriggerDriftCheck {
+			continue
+		}
 		if !r.Status.Phase.Finished() {
-			return nil, e.stop(ctx, r, "the context is suspended")
+			return true, e.stop(ctx, r, "the context is suspended")
 		}
 	}
-	return &Result{}, nil
+	return false, nil
 }
 
-// awaitHandoff keeps a context that stopped being suspended at rest while its
-// input is the one of the suspension. rests is false when the input is a new
-// handoff.
-func (e *Engine) awaitHandoff(ctx context.Context, c Context) (result *Result, rests bool, err error) {
+// awaitHandoff looks for a new handoff after a suspension. isNew is false while
+// the input is the one of the suspension. The context then gets the condition
+// that says so, and saved is true when this call stored it.
+func (e *Engine) awaitHandoff(ctx context.Context, c Context) (isNew, saved bool, err error) {
 	old := c.Status.Condition(ConditionSuspended)
 	message, err := inputMessage(c.Spec)
-	if err != nil || message != old.Message {
-		return nil, false, err
+	if err != nil {
+		return false, false, err
+	}
+	if message != old.Message {
+		return true, false, nil
 	}
 	if old.Status == StatusFalse && c.Status.ObservedGeneration == c.Generation {
-		return &Result{}, true, nil
+		return false, false, nil
 	}
 	c.Status.ObservedGeneration = c.Generation
 	e.setSuspended(&c, StatusFalse, ReasonAwaitingHandoff, message)
-	return nil, true, e.saveContext(ctx, c)
+	return false, true, e.saveContext(ctx, c)
 }

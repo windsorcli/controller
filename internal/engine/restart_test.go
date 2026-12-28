@@ -157,7 +157,7 @@ func (w *world) wantNoRepeat(applies int) {
 	}
 	generations := map[int64]string{}
 	for _, r := range w.runs() {
-		if r.Spec.RetryOf != "" {
+		if r.Spec.RetryOf != "" || r.Spec.Trigger != engine.TriggerHandoff {
 			continue
 		}
 		if other := generations[r.Spec.Context.Generation]; other != "" {
@@ -327,7 +327,7 @@ func (w *world) drive(e *engine.Engine, toRest bool) {
 				w.Errorf("wait for command %s: %v", result.Command, err)
 				return
 			}
-		case result.After > 0:
+		case result.After > 0 && !w.waitsForCheck(result):
 			w.pass(result.After)
 		default:
 			return

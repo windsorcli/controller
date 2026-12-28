@@ -171,7 +171,13 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 		return nil, e.recordApplied(ctx, c, *current)
 	}
 	if c.Spec.Suspend {
-		return e.endRuns(ctx, runs)
+		if ended, err := e.endRuns(ctx, c, runs); ended || err != nil {
+			return nil, err
+		}
+		if current == nil || current.Status.Phase.Finished() {
+			return &Result{}, nil
+		}
+		return e.advance(ctx, c, *current, runs)
 	}
 	if current == nil && c.Status.CurrentRun != "" {
 		// Somebody deleted the current run. Its apply can still change the cluster.
@@ -179,36 +185,50 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 			return result, err
 		}
 	}
-	if waitsForHandoff(c) {
-		if result, rests, err := e.awaitHandoff(ctx, c); rests || err != nil {
-			return result, err
+	isNew := c.Generation != c.Status.ObservedGeneration || c.Status.CurrentRun == ""
+	waits := waitsForHandoff(c)
+	if waits {
+		var saved bool
+		if isNew, saved, err = e.awaitHandoff(ctx, c); saved || err != nil {
+			return nil, err
 		}
-		return nil, e.observe(ctx, c, current, runs)
 	}
-	if c.Generation != c.Status.ObservedGeneration || c.Status.CurrentRun == "" {
+	switch {
+	case isNew:
 		return nil, e.observe(ctx, c, current, runs)
-	}
-	if current == nil {
+	case current == nil && waits:
+		return e.nextCheck(ctx, c, nil, runs)
+	case current == nil:
 		return e.replaceMissing(ctx, c, runs)
 	}
 	for _, r := range runs {
-		if !r.Status.Phase.Finished() && r.Name != current.Name && r.Spec.RetryOf != current.Name {
+		if !r.Status.Phase.Finished() && r.Name != current.Name && !follows(r, c) {
 			return nil, e.supersede(ctx, r, current.Name)
 		}
 	}
-
-	switch current.Status.Phase {
-	case PhaseNew:
-		return nil, e.begin(ctx, *current)
-	case PhasePlanning:
-		if current.Status.Plan.Outcome != nil {
-			return nil, e.decide(ctx, c, *current, runs)
-		}
-		return e.follow(ctx, *current, CommandPlan)
-	case PhaseHeld:
-		return e.held(ctx, *current)
+	if !current.Status.Phase.Finished() && !c.permits(current.Spec.Trigger) {
+		return nil, e.stop(ctx, *current, "the settings of the context do not permit this run any more")
 	}
-	return e.rest(ctx, c, *current, runs)
+	if deleted, err := e.prune(ctx, c, runs); deleted || err != nil {
+		return nil, err
+	}
+	return e.advance(ctx, c, *current, runs)
+}
+
+// advance does the next thing for the current run, which does not apply.
+func (e *Engine) advance(ctx context.Context, c Context, r Run, runs []Run) (*Result, error) {
+	switch r.Status.Phase {
+	case PhaseNew:
+		return nil, e.begin(ctx, r)
+	case PhasePlanning:
+		if r.Status.Plan.Outcome != nil {
+			return nil, e.decide(ctx, c, r, runs)
+		}
+		return e.follow(ctx, r, CommandPlan)
+	case PhaseHeld:
+		return e.held(ctx, r)
+	}
+	return e.rest(ctx, c, r, runs)
 }
 
 // held is what happens to a run that waits for an approval. An approval releases
@@ -270,7 +290,12 @@ func (e *Engine) current(ctx context.Context, c Context, runs []Run) (*Run, erro
 // one.
 func (e *Engine) observe(ctx context.Context, c Context, current *Run, runs []Run) error {
 	handoff := waitsForHandoff(c)
-	if !handoff && current != nil && current.Status.Phase != PhaseSuperseded && current.Spec.Input.SameAs(c.Spec) {
+	planned := inputApplied(c, runs)
+	if current != nil {
+		ended := current.Spec.Trigger == TriggerHandoff && current.Status.Phase == PhaseSuperseded
+		planned = !ended && current.Spec.Input.SameAs(c.Spec)
+	}
+	if !handoff && planned {
 		c.Status.ObservedGeneration = c.Generation
 		return e.saveContext(ctx, c)
 	}
@@ -308,11 +333,15 @@ func (e *Engine) watchMissing(ctx context.Context, run string) (*Result, error) 
 }
 
 // replaceMissing plans the input again when somebody deleted the current run
-// before it applied.
+// before it applied. When the deleted run was a drift check or a repair, the
+// next check takes its place.
 func (e *Engine) replaceMissing(ctx context.Context, c Context, runs []Run) (*Result, error) {
 	missing := c.Status.CurrentRun
 	if c.Status.LastApplied != nil && c.Status.LastApplied.Run == missing {
 		return &Result{}, nil
+	}
+	if inputApplied(c, runs) {
+		return e.nextCheck(ctx, c, nil, runs)
 	}
 	input, err := e.inputOf(ctx, c)
 	if err != nil {
@@ -326,9 +355,9 @@ func (e *Engine) replaceMissing(ctx context.Context, c Context, runs []Run) (*Re
 
 // replace creates the run, supersedes the current one when it is not finished,
 // and makes the new run current. Each part has no effect when an engine that
-// stopped already did it.
+// stopped already did it. A run with no generation gets the one of the context.
 func (e *Engine) replace(ctx context.Context, c Context, current *Run, r Run, runs []Run) error {
-	r.Spec.Context = ContextReference{Name: c.Name, UID: c.UID, Generation: c.Generation}
+	r.Spec.Context = ContextReference{Name: c.Name, UID: c.UID, Generation: cmp.Or(r.Spec.Context.Generation, c.Generation)}
 	r.Spec.Input.PreviousSecrets = previousSecrets(c, runs)
 	created, err := e.store.CreateRun(ctx, r)
 	if errors.Is(err, ErrExists) {
@@ -440,9 +469,6 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 	if outcome.Result != ResultSucceeded {
 		return e.move(ctx, r, PhaseFailed, ReasonPlanFailed, outcome.Error.describe())
 	}
-	if r.Spec.Trigger == TriggerDriftCheck {
-		return e.move(ctx, r, PhaseChecked, ReasonChecked, "windsor planned the applied input")
-	}
 	data, problem, err := e.storedPlan(ctx, r)
 	if err != nil {
 		return err
@@ -458,6 +484,18 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 		return err
 	} else if !ok {
 		return e.failReplaced(ctx, r)
+	}
+
+	switch r.Spec.Trigger {
+	case TriggerDriftCheck:
+		if problem := plan.unjudged(); problem != "" {
+			return e.move(ctx, r, PhaseFailed, ReasonPlanNotJudged, problem)
+		}
+		return e.checked(ctx, c, r, plan)
+	case TriggerRepair:
+		if done, err := e.refuseRepair(ctx, c, r, plan, runs); done || err != nil {
+			return err
+		}
 	}
 
 	notChecked := plan.layers(func(k documentLayer) bool { return k.Deletes.Status == deletesNotChecked })
@@ -485,24 +523,45 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 }
 
 // rest is what happens when the current run is finished. It plans the input
-// again in a new run when that can help. A drift check or a repair that is due
-// belongs at the end.
+// again in a new run when that can help, and then repairs the drift that a check
+// found or waits for the next check. While the newest handoff is a failed one,
+// no check starts: the cluster can have a part of its input.
 func (e *Engine) rest(ctx context.Context, c Context, r Run, runs []Run) (*Result, error) {
-	if r.canRetry() {
-		due := r.Status.FinishedAt.Add(e.backoff.after(retries(r, runs)))
+	if r.canRetry() && c.permits(r.Spec.Trigger) {
+		after := e.backoff.after(retries(r, runs))
+		var generation int64
+		if r.Spec.Trigger != TriggerHandoff {
+			generation = r.Spec.Context.Generation
+		}
+		if r.Spec.Trigger == TriggerDriftCheck {
+			after = min(after, c.Spec.Drift.interval())
+		}
+		due := r.Status.FinishedAt.Add(after)
 		if wait := due.Sub(e.now()); wait > 0 {
 			return &Result{After: wait}, nil
 		}
 		again := Run{
 			Name: runName(c.Name, r.Name),
-			Spec: RunSpec{Trigger: r.Spec.Trigger, RetryOf: r.Name, Input: r.Spec.Input},
+			Spec: RunSpec{
+				Context: ContextReference{Generation: generation},
+				Trigger: r.Spec.Trigger, RetryOf: r.Name, Input: r.Spec.Input,
+			},
 		}
 		return nil, e.replace(ctx, c, &r, again, runs)
 	}
-	return &Result{}, nil
+	switch {
+	case r.Spec.Trigger == TriggerHandoff && r.Status.Phase == PhaseFailed && !waitsForHandoff(c):
+		return &Result{}, nil
+	case r.Status.Phase == PhaseChecked:
+		if done, err := e.repair(ctx, c, r, runs); done || err != nil {
+			return nil, err
+		}
+	}
+	return e.nextCheck(ctx, c, &r, runs)
 }
 
-// recordApplied stores in the context what its current run applied.
+// recordApplied stores in the context what its current run applied. The drift
+// that an earlier check found is then out of date.
 func (e *Engine) recordApplied(ctx context.Context, c Context, r Run) error {
 	applied := &LastApplied{Run: r.Name, Time: r.Status.FinishedAt}
 	data, problem, err := e.storedPlan(ctx, r)
@@ -518,11 +577,11 @@ func (e *Engine) recordApplied(ctx context.Context, c Context, r Run) error {
 		c.Status.Orphans = plan.Orphans
 	}
 	c.Status.LastApplied = applied
-	if c.Status.Condition(ConditionSuspended).Reason == ReasonAwaitingApply && r.Spec.Input.SameAs(c.Spec) {
-		c.Status.Conditions = slices.DeleteFunc(slices.Clone(c.Status.Conditions), func(old Condition) bool {
-			return old.Type == ConditionSuspended
-		})
-	}
+	c.Status.Drift = nil
+	resumes := c.Status.Condition(ConditionSuspended).Reason == ReasonAwaitingApply && r.Spec.Input.SameAs(c.Spec)
+	c.Status.Conditions = slices.DeleteFunc(slices.Clone(c.Status.Conditions), func(old Condition) bool {
+		return old.Type == ConditionDrifted || old.Type == ConditionSuspended && resumes
+	})
 	return e.saveContext(ctx, c)
 }
 

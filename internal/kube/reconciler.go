@@ -126,7 +126,7 @@ func (r *Reconciler) pass(ctx context.Context) (reconcile.Result, error) {
 	result, err := r.engine.Reconcile(ctx, winner.Name)
 	next := wait(result, false)
 	// A change of Flux in another namespace sends no event.
-	if winner.Status.LastApplied != nil && next.RequeueAfter == 0 {
+	if winner.Status.LastApplied != nil && (next.RequeueAfter == 0 || next.RequeueAfter > watchInterval) {
 		next.RequeueAfter = watchInterval
 	}
 	return next, errors.Join(err, r.report(ctx, winner.Name, result, err))

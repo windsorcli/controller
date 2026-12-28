@@ -156,6 +156,30 @@ func (s *Store) UpdateRunStatus(ctx context.Context, r engine.Run) (engine.Run, 
 	return runToEngine(&current)
 }
 
+// DeleteRun implements [engine.Store]. It deletes the approvals first, so that a
+// call after an error finds them again. The garbage collector deletes the plan
+// and the Jobs, which the run owns.
+func (s *Store) DeleteRun(ctx context.Context, name string) error {
+	var approvals v1alpha1.ApprovalList
+	if err := s.client.List(ctx, &approvals, client.InNamespace(s.namespace)); err != nil {
+		return storeError(err, "list the approvals")
+	}
+	for i := range approvals.Items {
+		if approvals.Items[i].Spec.RunRef.Name != name {
+			continue
+		}
+		if err := client.IgnoreNotFound(s.client.Delete(ctx, &approvals.Items[i])); err != nil {
+			return storeError(err, "delete the approval %s", approvals.Items[i].Name)
+		}
+	}
+	run := &v1alpha1.Run{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: name}}
+	err := s.client.Delete(ctx, run, client.PropagationPolicy(metav1.DeletePropagationBackground))
+	if client.IgnoreNotFound(err) != nil {
+		return storeError(err, "delete the run %s", name)
+	}
+	return nil
+}
+
 // Approvals implements [engine.Store].
 func (s *Store) Approvals(ctx context.Context, run string) ([]engine.Approval, error) {
 	var list v1alpha1.ApprovalList
