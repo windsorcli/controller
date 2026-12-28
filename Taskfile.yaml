@@ -17,6 +17,7 @@ tasks:
       - task: lint
       - task: lint:imports
       - task: lint:generated
+      - task: lint:namespace
       - task: test
 
   build:
@@ -87,6 +88,39 @@ tasks:
       - |
         if ! { diff -r config/crd {{.OUT}}/crd && diff api/v1alpha1/zz_generated.deepcopy.go {{.OUT}}/object/zz_generated.deepcopy.go; }; then
           echo "The generated files are out of date. Run 'task generate' and commit the result."
+          exit 1
+        fi
+
+  lint:namespace:
+    desc: Check that the install package works with Flux in any namespace
+    vars:
+      OUT:
+        sh: mktemp -d
+      DIGEST: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    cmds:
+      - defer: rm -rf {{.OUT}}
+      - task: package
+        vars:
+          CONTROLLER_IMAGE: example.com/controller@{{.DIGEST}}
+          RUNNER_IMAGE: example.com/runner@{{.DIGEST}}
+          OUT: '{{.OUT}}/package'
+      - |
+        mkdir {{.OUT}}/overlay
+        printf 'namespace: flux-other\nresources:\n  - ../package\n' > {{.OUT}}/overlay/kustomization.yaml
+        kubectl kustomize {{.OUT}}/overlay > {{.OUT}}/render.yaml
+      - |
+        if grep -n 'system-gitops' {{.OUT}}/render.yaml; then
+          echo "The install package keeps the namespace system-gitops when an overlay sets another one. Remove the fixed namespace from the manifests in config/controller. Only its kustomization.yaml sets the default."
+          exit 1
+        fi
+      - |
+        if ! awk '
+          /^[^ -]/ { insubjects = ($0 == "subjects:") }
+          insubjects && /^(- |  )kind: ServiceAccount$/ { accounts++ }
+          insubjects && /^(- |  )namespace: flux-other$/ { moved++ }
+          END { print moved + 0 " of " accounts + 0 " ServiceAccount subjects have the namespace of the overlay."; exit !(accounts && moved == accounts) }
+        ' {{.OUT}}/render.yaml; then
+          echo "A binding in the install package does not follow the namespace that an overlay sets. In config/controller/rights.yaml, give each ServiceAccount subject no namespace and the name of a ServiceAccount in accounts.yaml."
           exit 1
         fi
 

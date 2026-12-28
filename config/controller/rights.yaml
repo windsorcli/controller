@@ -61,7 +61,6 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: windsor-controller
-    namespace: system-gitops
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -89,7 +88,6 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: windsor-controller
-    namespace: system-gitops
 ---
 # The plan Job changes nothing. It reads Secrets only through the Role
 # windsor-plan-registry, which the controller writes, and the Roles
@@ -120,7 +118,6 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: windsor-plan
-    namespace: system-gitops
 ---
 # A blueprint can write a Secret in any namespace, so whoever controls the apply
 # Job controls the cluster. The Job can read every Secret, also
@@ -168,4 +165,3 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: windsor-apply
-    namespace: system-gitops
