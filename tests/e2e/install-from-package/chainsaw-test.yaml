@@ -9,8 +9,8 @@ spec:
   description: >-
     Flux installs the package of the controller from a registry in a cluster
     that has no part of it, and a handoff applies. Each image has a digest.
-    Removal of the package keeps the CRDs and their objects, and a second
-    install applies a new handoff to them.
+    Removal of the package keeps the CRDs, their objects, and the Approval
+    policy, and a second install applies a new handoff to them.
   steps:
     - name: set up a cluster with no part of the controller
       try:
@@ -39,6 +39,9 @@ spec:
         - command:
             entrypoint: kubectl
             args: [delete, 'roles,rolebindings', windsor-plan-registry, --namespace=$NAMESPACE, --ignore-not-found]
+        - command:
+            entrypoint: kubectl
+            args: [delete, 'validatingadmissionpolicy,validatingadmissionpolicybinding', windsor-approvals, --ignore-not-found]
         # The setup deletes the CRDs, and the next test needs them.
         - command: *crds
     - name: set up the Flux objects of the package
@@ -166,8 +169,8 @@ spec:
               name: windsor-controller
         - command:
             entrypoint: kubectl
-            args: [wait, --for=delete, *kinds, --all-namespaces, *selector, --timeout=50s]
-    - name: check that the CRDs and their objects stay
+            args: [wait, --for=delete, 'deployments,services,serviceaccounts,roles,rolebindings,clusterroles,clusterrolebindings', --all-namespaces, *selector, --timeout=50s]
+    - name: check that the CRDs, their objects and the policy stay
       try:
         - assert:
             resource:
@@ -207,6 +210,36 @@ spec:
                   generation: 1
               status:
                 phase: Applied
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingAdmissionPolicy
+              metadata:
+                name: windsor-approvals
+              (metadata.deletionTimestamp == null): true
+        - assert:
+            resource:
+              apiVersion: admissionregistration.k8s.io/v1
+              kind: ValidatingAdmissionPolicyBinding
+              metadata:
+                name: windsor-approvals
+              (metadata.deletionTimestamp == null): true
+    - name: check that an Approval in the name of another user is refused
+      try:
+        - create:
+            resource:
+              apiVersion: windsorcli.dev/v1alpha1
+              kind: Approval
+              metadata:
+                name: forged
+              spec:
+                runRef:
+                  name: forged
+                planDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                approvedBy: somebody-else
+            expect:
+              - check:
+                  (contains($error || '', 'spec.approvedBy must be the user')): true
     # The second install must write its CRDs over the ones that stayed. This
     # takes an annotation that only the package gives back.
     - name: change a CRD while the package is not installed

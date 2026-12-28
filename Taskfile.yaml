@@ -140,7 +140,7 @@ tasks:
         fi
 
   lint:crds:
-    desc: Check that Flux keeps the CRDs of the install package when it removes the package
+    desc: Check that Flux keeps only the CRDs and the Approval policy when it removes the install package
     vars:
       OUT:
         sh: mktemp -d
@@ -157,21 +157,23 @@ tasks:
         if ! awk -v want="$(ls config/crd/*.yaml | wc -l)" '
           function end() {
             if (kind == "CustomResourceDefinition") { crds++; kept += keep }
+            else if (kind ~ /^ValidatingAdmissionPolicy(Binding)?$/ && name == "windsor-approvals") policy += keep
             else other += keep
-            kind = ""; keep = 0; top = ""; sub_ = ""
+            kind = ""; name = ""; keep = 0; top = ""; sub_ = ""
           }
           /^---$/ { end(); next }
           /^kind: / { kind = $2 }
+          top == "metadata:" && /^  name: / { name = $2 }
           /^[^ ]/ { top = $1; sub_ = "" }
           /^  [^ ]/ { sub_ = $1 }
           top == "metadata:" && sub_ == "annotations:" && /^    kustomize.toolkit.fluxcd.io\/prune: disabled$/ { keep = 1 }
           END {
             end()
-            print kept + 0 " of " crds + 0 " CRDs have the annotation, and " other + 0 " other objects."
-            exit !(crds == want + 0 && kept == crds && !other)
+            print kept + 0 " of " crds + 0 " CRDs, " policy + 0 " of 2 policy objects and " other + 0 " other objects have the annotation."
+            exit !(crds == want + 0 && kept == crds && policy == 2 && !other)
           }
         ' {{.OUT}}/render.yaml; then
-          echo "The install package must have each CRD of config/crd, and Flux must keep only those. Give the annotation kustomize.toolkit.fluxcd.io/prune: disabled to each CustomResourceDefinition and to no other object, with the patch in the task package."
+          echo "The install package must have each CRD of config/crd. Give the annotation kustomize.toolkit.fluxcd.io/prune: disabled to each of them, to the policy windsor-approvals and its binding, and to no other object."
           exit 1
         fi
 
