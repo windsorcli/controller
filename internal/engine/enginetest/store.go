@@ -45,6 +45,8 @@ type Author interface {
 	// DeleteSecret returns when the Secret is gone.
 	DeleteSecret(ctx context.Context, name string) error
 	CreateApproval(ctx context.Context, a engine.Approval) error
+	// DeleteApproval returns when the approval is gone.
+	DeleteApproval(ctx context.Context, name string) error
 }
 
 // StoreAdapter is the store to test.
@@ -432,9 +434,15 @@ func approvals(t storeTest) {
 		Name: "b", Run: "prod-2", PlanDigest: exampleDigest("b"), ApprovedBy: "first@example.com",
 	}))
 	t.must(t.author.CreateApproval(t.ctx, want[0]))
+	for _, s := range []engine.Store{t.store, t.other} {
+		got, err := s.Approvals(t.ctx, "prod-1")
+		t.must(err)
+		t.wantEqual(got, want)
+	}
+	t.must(t.author.DeleteApproval(t.ctx, "a"))
 	got, err := t.store.Approvals(t.ctx, "prod-1")
 	t.must(err)
-	t.wantEqual(got, want)
+	t.wantEqual(got, want[1:])
 }
 
 func planBytes(t storeTest) {

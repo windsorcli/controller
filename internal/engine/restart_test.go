@@ -63,6 +63,17 @@ var scenarios = []scenario{
 		w.settle()
 		return inputSpec("v1")
 	}, 1},
+	{"an approval of a held run", func(w *world) engine.ContextSpec {
+		w.holdDeletes()
+		w.write(inputSpec("v1"))
+		w.settle()
+		// A stop can lose the apply command. The retry needs its own approval.
+		for w.current().Status.Phase == engine.PhaseHeld {
+			w.approve("approval-of-"+w.current().Name, w.current())
+			w.settle()
+		}
+		return inputSpec("v1")
+	}, 1},
 }
 
 // atCall calls do after call number n to the store or the runner. It returns a

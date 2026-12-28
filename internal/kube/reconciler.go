@@ -52,9 +52,10 @@ func NewReconciler(c client.Client, namespace string, e *engine.Engine) *Reconci
 	return &Reconciler{client: c, namespace: namespace, engine: e}
 }
 
-// SetupWithManager starts a pass for each change of a Context, a Run, a Job, a
-// pod, or an object of Flux. The manager's cache MUST have only the namespace of the reconciler. It
-// keeps the metadata alone, because the reconciler reads the rest again.
+// SetupWithManager starts a pass for each change of a Context, a Run, an
+// Approval, a Job, a pod, or an object of Flux. The manager's cache MUST have
+// only the namespace of the reconciler. It keeps the metadata alone, because the
+// reconciler reads the rest again.
 func (r *Reconciler) SetupWithManager(m manager.Manager) error {
 	pass := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
 		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: r.namespace, Name: "contexts"}}}
@@ -63,6 +64,7 @@ func (r *Reconciler) SetupWithManager(m manager.Manager) error {
 		Named("contexts").
 		WatchesMetadata(&v1alpha1.Context{}, pass).
 		WatchesMetadata(&v1alpha1.Run{}, pass).
+		WatchesMetadata(&v1alpha1.Approval{}, pass).
 		WatchesMetadata(&batchv1.Job{}, pass).
 		WatchesMetadata(&corev1.Pod{}, pass).
 		WithOptions(controller.Options{

@@ -164,6 +164,10 @@ func (a author) CreateApproval(ctx context.Context, approval engine.Approval) er
 	})
 }
 
+func (a author) DeleteApproval(ctx context.Context, name string) error {
+	return deleteAndWait(ctx, &v1alpha1.Approval{ObjectMeta: a.meta(name)})
+}
+
 func deleteAndWait(ctx context.Context, o client.Object) error {
 	if err := k8s.Delete(ctx, o); err != nil {
 		return err

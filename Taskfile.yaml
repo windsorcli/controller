@@ -123,6 +123,20 @@ tasks:
           echo "A binding in the install package does not follow the namespace that an overlay sets. In config/controller/rights.yaml, give each ServiceAccount subject no namespace and the name of a ServiceAccount in accounts.yaml."
           exit 1
         fi
+      - |
+        if ! awk '
+          /^---$/ { kind = "" }
+          /^kind: / { kind = $2 }
+          kind !~ /^ValidatingAdmissionPolicy(Binding)?$/ { next }
+          /^  namespace: / { fixed++ }
+          kind == "ValidatingAdmissionPolicy" && /^  name: / { policy = $2 }
+          kind == "ValidatingAdmissionPolicyBinding" && /^  policyName: / { bound = $2 }
+          kind == "ValidatingAdmissionPolicyBinding" && /^  - Deny$/ { deny++ }
+          END { exit !(policy && bound == policy && deny && !fixed) }
+        ' {{.OUT}}/render.yaml; then
+          echo "The install package does not refuse an Approval in the name of another user. In config/controller/approvals.yaml, give the ValidatingAdmissionPolicy a binding with its policyName and the action Deny, and give neither a namespace."
+          exit 1
+        fi
 
   images:
     desc: Build the controller and runner images for this host

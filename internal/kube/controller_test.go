@@ -2,6 +2,7 @@ package kube_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/windsorcli/controller/api/v1alpha1"
+	"github.com/windsorcli/controller/internal/engine"
 	"github.com/windsorcli/controller/internal/kube"
 )
 
@@ -24,7 +27,9 @@ func controllerOptions(namespace string) kube.Options {
 	}
 }
 
-func TestControllerStartsPlanJob(t *testing.T) {
+// TestController runs the whole controller. One process can run only one,
+// because the name of a controller is unique in a process.
+func TestController(t *testing.T) {
 	c := &cluster{T: t, author: author{newNamespace(t)}}
 	o := controllerOptions(c.namespace)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -48,11 +53,12 @@ func TestControllerStartsPlanJob(t *testing.T) {
 		_ = response.Body.Close()
 		return response.StatusCode == http.StatusOK
 	})
-	// There is no stand-in node, so that the command does not end.
-	if err := c.CreateSecret(ctx, "prod-secrets", []byte(`{"schemaVersion":1,"salt":"c2FsdA==","secrets":[]}`)); err != nil {
-		t.Fatal(err)
-	}
-	c.write("prod")
+	// The controller sets the logger of client-go when it starts, so the stand-in
+	// node makes no call before that.
+	c.node = startNode(t, c.namespace, c.engine())
+	c.handOff("prod")
+	c.node.behave("prod-*-"+string(engine.CommandPlan), c.outcome("prod", engine.CommandPlan,
+		`{"action": "delete", "by": "flux", "kind": "ConfigMap", "namespace": "apps", "name": "old"}`))
 
 	var jobs batchv1.JobList
 	eventually(t, "a plan Job exists", func() bool {
@@ -64,6 +70,36 @@ func TestControllerStartsPlanJob(t *testing.T) {
 	want := "--controller=https://windsor-controller." + c.namespace + ".svc"
 	if args := jobs.Items[0].Spec.Template.Spec.Containers[0].Args; !slices.Contains(args, want) {
 		t.Errorf("the arguments of the Job are %s, want %s", args, want)
+	}
+
+	var run v1alpha1.Run
+	eventually(t, "the run is held and its plan Job has ended", func() bool {
+		var runs v1alpha1.RunList
+		if err := errors.Join(
+			k8s.List(ctx, &runs, client.InNamespace(c.namespace)),
+			k8s.List(ctx, &jobs, client.InNamespace(c.namespace)),
+		); err != nil {
+			t.Fatal(err)
+		}
+		run = runs.Items[0]
+		return run.Status.Phase == v1alpha1.RunPhase(engine.PhaseHeld) && jobs.Items[0].Status.CompletionTime != nil
+	})
+	// The end of the Job starts a last pass. After it, only the approval can
+	// start one.
+	time.Sleep(time.Second)
+	if err := c.CreateApproval(ctx, engine.Approval{
+		Name: "approval", Run: run.Name, PlanDigest: string(run.Status.PlanDigest), ApprovedBy: "first@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the approved run is applied", func() bool {
+		if err := k8s.Get(ctx, client.ObjectKeyFromObject(&run), &run); err != nil {
+			t.Fatal(err)
+		}
+		return run.Status.Phase == v1alpha1.RunPhase(engine.PhaseApplied)
+	})
+	if got := run.Status.Approval; got == nil || got.Name != "approval" || got.ApprovedBy != "first@example.com" {
+		t.Errorf("the run has the approval %+v", got)
 	}
 
 	stop()

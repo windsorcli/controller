@@ -206,15 +206,40 @@ func (e *Engine) step(ctx context.Context, contextName string) (*Result, error) 
 		}
 		return e.follow(ctx, *current, CommandPlan)
 	case PhaseHeld:
-		return e.held()
+		return e.held(ctx, *current)
 	}
 	return e.rest(ctx, c, *current, runs)
 }
 
-// held is what happens to a run that waits for an approval. No approval
-// releases a run yet: only a newer input ends the wait.
-func (e *Engine) held() (*Result, error) {
-	return &Result{}, nil
+// held is what happens to a run that waits for an approval. An approval releases
+// the run when it names the run and has its full plan digest. It covers every
+// hold of the run. One write stores the approval and the apply command, so a
+// later delete of the approval changes nothing. When several approvals match,
+// the first name counts.
+func (e *Engine) held(ctx context.Context, r Run) (*Result, error) {
+	approvals, err := e.store.Approvals(ctx, r.Name)
+	if err != nil {
+		return nil, fmt.Errorf("read the approvals of run %s: %w", r.Name, err)
+	}
+	i := slices.IndexFunc(approvals, func(a Approval) bool {
+		return a.Run == r.Name && a.PlanDigest == r.Status.PlanDigest
+	})
+	if i < 0 {
+		return &Result{}, nil
+	}
+	if _, ok, err := e.handoffSecret(ctx, r); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, e.failReplaced(ctx, r)
+	}
+	r.Status.Approval = &ApprovalRecord{Name: approvals[i].Name, ApprovedBy: approvals[i].ApprovedBy}
+	return nil, e.apply(ctx, r)
+}
+
+// apply gives a run its apply command. The next step starts it.
+func (e *Engine) apply(ctx context.Context, r Run) error {
+	r.Status.Apply = &CommandStatus{Name: commandName(r.Name, CommandApply)}
+	return e.move(ctx, r, PhaseApplying, ReasonApplying, "windsor applies the plan")
 }
 
 // current returns the current run of the context, or nil when there is none or
@@ -407,10 +432,9 @@ func (e *Engine) follow(ctx context.Context, r Run, kind CommandKind) (*Result, 
 	return nil, fmt.Errorf("command %s has the unknown state %q", command.Name, status.State)
 }
 
-// decide ends the plan of a run that has an outcome. Only here does a run get
-// its apply command. The context gets the names of the Kustomizations whose
-// deletes nobody checked in a step of its own, before the rules judge the plan,
-// so that it has them for a held run too.
+// decide ends the plan of a run that has an outcome. The context gets the names
+// of the Kustomizations whose deletes nobody checked in a step of its own,
+// before the rules judge the plan, so that it has them for a held run too.
 func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error {
 	outcome := r.Status.Plan.Outcome
 	if outcome.Result != ResultSucceeded {
@@ -457,8 +481,7 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 		return e.move(ctx, r, PhaseHeld, ReasonHeld,
 			fmt.Sprintf("the plan waits for an approval, number of holds: %d. To approve it, run windsor approve %s. A newer input replaces this run", n, r.Name))
 	}
-	r.Status.Apply = &CommandStatus{Name: commandName(r.Name, CommandApply)}
-	return e.move(ctx, r, PhaseApplying, ReasonApplying, "windsor applies the plan")
+	return e.apply(ctx, r)
 }
 
 // rest is what happens when the current run is finished. It plans the input

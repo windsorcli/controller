@@ -35,13 +35,18 @@ func newCluster(t *testing.T) *cluster {
 
 // succeed makes the command of the context end with a success.
 func (c *cluster) succeed(name string, kind engine.CommandKind) {
-	c.node.behave(name+"-*-"+string(kind), enginetest.Behavior{Outcome: fmt.Appendf(nil, `{
+	c.node.behave(name+"-*-"+string(kind), c.outcome(name, kind, `{"action": "create"}`))
+}
+
+// outcome returns a command that succeeds with the changes in its document.
+func (c *cluster) outcome(name string, kind engine.CommandKind, changes string) enginetest.Behavior {
+	return enginetest.Behavior{Outcome: fmt.Appendf(nil, `{
 		"schemaVersion": 1, "command": %q, "windsorVersion": "v0.10.0",
 		"context": {"name": %q, "id": %q},
 		"startedAt": "2027-03-02T09:14:05Z", "finishedAt": "2027-03-02T09:14:19Z",
 		"result": "Succeeded", "planDigest": "sha256:%s", "clusterChanged": %t,
-		"sources": [], "changes": [{"action": "create"}], "kustomizations": [], "orphans": []
-	}`, kind, name, name, strings.Repeat("a", 64), kind == engine.CommandApply)})
+		"sources": [], "changes": [%s], "kustomizations": [], "orphans": []
+	}`, kind, name, name, strings.Repeat("a", 64), kind == engine.CommandApply, changes)}
 }
 
 func (c *cluster) engine() *engine.Engine {
