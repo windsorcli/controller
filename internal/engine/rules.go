@@ -32,7 +32,8 @@ const maxDeleteHolds = 500
 
 // judge decides if a good plan may be applied. It returns every reason to hold
 // the run, and refuses a plan that no rule covers. The messages of the holds
-// have only names and digests that the engine checked.
+// have only the names and digests of the input, whose format the store checked,
+// and no text of windsor.
 func judge(e evidence) verdict {
 	refuse := func(format string, args ...any) verdict {
 		return verdict{refuse: fmt.Sprintf(format, args...)}
