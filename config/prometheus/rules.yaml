@@ -1,0 +1,37 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: windsor-controller
+spec:
+  groups:
+    - name: windsor-controller
+      rules:
+        - alert: WindsorContextFailed
+          expr: windsor_context_phase{phase="Failed"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The current run of the context {{ $labels.context }} failed.
+        - alert: WindsorContextStale
+          expr: >-
+            time() - windsor_context_last_applied_timestamp_seconds > 86400
+            and on (namespace, pod, context) windsor_context_phase{phase="Failed"} == 1
+          labels:
+            severity: critical
+          annotations:
+            summary: The context {{ $labels.context }} fails and applied nothing for more than a day.
+        - alert: WindsorContextHeld
+          expr: windsor_context_held_runs > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A run of the context {{ $labels.context }} waits for an approval.
+        - alert: WindsorContextDrift
+          expr: windsor_context_drift_objects > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Objects of the context {{ $labels.context }} differ from the applied input.

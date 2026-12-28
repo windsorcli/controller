@@ -69,6 +69,8 @@ func parse(args []string, stderr io.Writer) (o kube.Options, version bool, err e
 	flags.StringVar(&o.Job.PlanServiceAccount, "plan-service-account", "windsor-plan", "ServiceAccount of the plan Jobs")
 	flags.StringVar(&o.Job.ApplyServiceAccount, "apply-service-account", "windsor-apply", "ServiceAccount of the apply Jobs")
 	flags.DurationVar(&o.UnusedSecretAge, "unused-secret-age", time.Hour, "age at which a handoff Secret that nothing uses is deleted")
+	flags.StringVar(&o.AlertSecret, "alert-secret", "windsor-alerts",
+		"Secret with the keys slack-url, webhook-url, and webhook-key; empty turns alerts off")
 	flags.DurationVar(&o.Job.PlanTimeout, "plan-timeout", 10*time.Minute, "time limit of a plan Job")
 	flags.DurationVar(&o.Job.ApplyTimeout, "apply-timeout", time.Hour, "time limit of an apply Job")
 	flags.DurationVar(&o.Job.StopTimeout, "stop-timeout", time.Minute, "time that a stopped Job has to end windsor and send its outcome")

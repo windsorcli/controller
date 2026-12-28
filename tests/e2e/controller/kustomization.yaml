@@ -51,3 +51,6 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --unused-secret-age=10s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --alert-secret=e2e-alerts
