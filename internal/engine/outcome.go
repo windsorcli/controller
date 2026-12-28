@@ -43,7 +43,9 @@ const (
 	actionDelete  = "delete"
 	actionUnknown = "unknown"
 
-	deletesKnown = "known"
+	deletesKnown      = "known"
+	deletesUnknown    = "unknown"
+	deletesNotChecked = "notChecked"
 )
 
 // document has the fields of an outcome document that the engine reads. It
@@ -61,13 +63,8 @@ type document struct {
 	PlanDigest     string           `json:"planDigest"`
 	Sources        []documentSource `json:"sources"`
 	Changes        []documentChange `json:"changes"`
-	Kustomizations []struct {
-		Name    string `json:"name"`
-		Deletes struct {
-			Status string `json:"status"`
-		} `json:"deletes"`
-	} `json:"kustomizations"`
-	Orphans []ObjectName `json:"orphans"`
+	Kustomizations []documentLayer  `json:"kustomizations"`
+	Orphans        []ObjectName     `json:"orphans"`
 }
 
 type documentContext struct {
@@ -91,6 +88,26 @@ type documentSource struct {
 
 type documentChange struct {
 	Action string `json:"action"`
+	ObjectReference
+	Recreate bool `json:"recreate"`
+	Cascades bool `json:"cascades"`
+}
+
+// documentLayer is a Kustomization of the blueprint or of the cluster.
+type documentLayer struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Deletes   struct {
+		Status string `json:"status"`
+	} `json:"deletes"`
+	// Force is true when Flux can delete and create objects again in this run.
+	Force bool `json:"force"`
+}
+
+func (l documentLayer) object() *ObjectReference {
+	return &ObjectReference{
+		Group: "kustomize.toolkit.fluxcd.io", Kind: "Kustomization", Namespace: l.Namespace, Name: l.Name,
+	}
 }
 
 var (
@@ -218,10 +235,10 @@ func (d document) goodProblem(r Run, kind CommandKind) string {
 	return ""
 }
 
-// listProblem returns why a context cannot store the sources or the orphans of
-// a plan, or an empty text. The API refuses such an entry, and the context could
-// never store what the run applied. An apply needs no check, because the
-// context gets both lists from the plan.
+// listProblem returns why a context or a run cannot store an entry of a plan, or
+// an empty text. The API refuses such an entry, so the context could never store
+// what the run applied, and the run could never store its holds. An apply needs
+// no check, because the engine takes the lists from the plan.
 func (d document) listProblem() string {
 	names := make(map[string]bool, len(d.Sources))
 	for _, s := range d.Sources {
@@ -235,10 +252,32 @@ func (d document) listProblem() string {
 		}
 		names[s.Name] = true
 	}
-	if !slices.ContainsFunc(d.Orphans, ObjectName.invalid) {
-		return ""
+	if slices.ContainsFunc(d.Orphans, ObjectName.invalid) {
+		return "the outcome has an orphan with a name or a namespace that is not valid"
 	}
-	return "the outcome has an orphan with a name or a namespace that is not valid"
+	for _, c := range d.Changes {
+		if c.Action == actionDelete && c.valid() == nil {
+			return "the outcome has a delete of an object that is not valid"
+		}
+	}
+	for _, k := range d.Kustomizations {
+		if k.Namespace == "" || k.object().valid() == nil {
+			return "the outcome has a Kustomization with a name or a namespace that is not valid"
+		}
+	}
+	return ""
+}
+
+// layers returns the sorted names of the Kustomizations that match.
+func (d document) layers(match func(documentLayer) bool) []string {
+	var names []string
+	for _, k := range d.Kustomizations {
+		if match(k) {
+			names = append(names, k.Name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // invalid is true when the API refuses the name because of its length.
