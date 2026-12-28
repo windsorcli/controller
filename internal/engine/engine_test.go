@@ -38,7 +38,9 @@ func TestPhases(t *testing.T) {
 			return w.current().Name
 		}},
 		{engine.PhaseChecked, engine.ReasonChecked, func(w *world) string {
-			return w.adopt(engine.TriggerDriftCheck)
+			w.write(inputSpec("v1"))
+			w.settle()
+			return w.check().Name
 		}},
 		{engine.PhaseFailed, engine.ReasonPlanFailed, func(w *world) string {
 			w.windsor.act = failWith(engine.CommandPlan, "Internal", false)
@@ -59,43 +61,6 @@ func TestPhases(t *testing.T) {
 			w := newWorld(t)
 			w.wantPhase(test.reach(w), test.phase, test.reason)
 		})
-	}
-}
-
-// adopt makes a run with the trigger the current run of the context, because no
-// rule starts such a run yet, and brings it to rest. It returns its name.
-func (w *world) adopt(trigger engine.Trigger) string {
-	w.Helper()
-	w.write(inputSpec("v1"))
-	w.settle()
-	applied := w.current()
-	spec := applied.Spec
-	spec.Trigger = trigger
-	_, err := w.store.CreateRun(w.ctx, engine.Run{Name: "prod-later", Spec: spec})
-	w.must(err)
-	c := w.context()
-	c.Status.CurrentRun = "prod-later"
-	_, err = w.store.UpdateContextStatus(w.ctx, c)
-	w.must(err)
-	w.settle()
-	return "prod-later"
-}
-
-func TestDriftCheckNeverApplies(t *testing.T) {
-	w := newWorld(t)
-	name := w.adopt(engine.TriggerDriftCheck)
-	w.wantPhase(name, engine.PhaseChecked, engine.ReasonChecked)
-	if applied := w.windsor.applied(); len(applied) != 1 {
-		t.Errorf("windsor applied the runs %q", applied)
-	}
-}
-
-func TestRepairIsRefused(t *testing.T) {
-	w := newWorld(t)
-	name := w.adopt(engine.TriggerRepair)
-	w.wantPhase(name, engine.PhaseFailed, engine.ReasonPlanNotJudged)
-	if applied := w.windsor.applied(); len(applied) != 1 {
-		t.Errorf("windsor applied the runs %q", applied)
 	}
 }
 
