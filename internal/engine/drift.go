@@ -304,9 +304,18 @@ func (r Run) endsLoop() bool {
 		r.Status.Phase == PhaseChecked && r.clean()
 }
 
+// countsAsRepair is true for a repair that started an apply. A failed one counts
+// too, unless windsor says that it changed nothing.
+func (r Run) countsAsRepair() bool {
+	if r.Spec.Trigger != TriggerRepair || r.Status.Apply == nil {
+		return false
+	}
+	o := r.Status.Apply.Outcome
+	return o == nil || o.ClusterChanged == nil || *o.ClusterChanged
+}
+
 // repairs returns how many of the runs repaired the difference of the plan since
-// the last run that ends a loop. The repairs need not follow each other. A
-// failed repair counts too, unless windsor says that it changed nothing. When
+// the last run that ends a loop. The repairs need not follow each other. When
 // the plan of a repair is gone, it counts as a repair of this difference.
 func (e *Engine) repairs(ctx context.Context, plan document, runs []Run) (int, error) {
 	want, err := plan.difference()
@@ -321,10 +330,7 @@ func (e *Engine) repairs(ctx context.Context, plan document, runs []Run) (int, e
 	}
 	n := 0
 	for _, r := range runs {
-		if r.Spec.Trigger != TriggerRepair || r.Status.Apply == nil || !r.Status.FinishedAt.After(since) {
-			continue
-		}
-		if o := r.Status.Apply.Outcome; o != nil && o.ClusterChanged != nil && !*o.ClusterChanged {
+		if !r.countsAsRepair() || !r.Status.FinishedAt.After(since) {
 			continue
 		}
 		data, problem, err := e.storedPlan(ctx, r)

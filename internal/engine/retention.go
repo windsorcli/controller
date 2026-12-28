@@ -6,9 +6,10 @@ import (
 	"slices"
 )
 
-// keptRuns is the number of finished runs that a context keeps for each trigger.
-// The limit is for each trigger so that the drift checks do not push out the
-// handoffs, which the rules compare a new input with.
+// keptRuns is the number of finished runs that a context keeps for each trigger,
+// once for the runs that started an apply and once for the others. The rules
+// compare a new input with the handoffs that started an apply, so neither drift
+// checks nor plans that fail again and again may push those out.
 const keptRuns = 20
 
 // prune deletes the runs that nothing needs any more. deleted is false when
@@ -24,27 +25,29 @@ func (e *Engine) prune(ctx context.Context, c Context, runs []Run) (deleted bool
 }
 
 // expired returns the finished runs above the limit, the oldest first. It leaves
-// out the current run, the last applied one, and the last one that ends a repair
-// loop. The limit for repairs is not below spec.drift.maxRepairs, because the
-// engine counts them.
+// out the current run, the last applied one, the last one that ends a repair
+// loop, and each later repair that [Engine.repairs] can count. A difference gets
+// at most spec.drift.maxRepairs of those repairs.
 func expired(c Context, runs []Run) []Run {
 	newest := slices.DeleteFunc(slices.Clone(runs), func(r Run) bool { return !r.Status.Phase.Finished() })
 	slices.SortStableFunc(newest, func(a, b Run) int { return b.Status.FinishedAt.Compare(a.Status.FinishedAt) })
 
+	type group struct {
+		trigger Trigger
+		applied bool
+	}
 	var old []Run
-	kept := map[Trigger]int{}
+	kept := map[group]int{}
 	loopEnd := false
 	for _, r := range newest {
 		needed := r.Name == c.Status.CurrentRun || c.Status.LastApplied != nil && r.Name == c.Status.LastApplied.Run
-		if r.Spec.Context.UID == c.UID && r.endsLoop() && !loopEnd {
-			loopEnd, needed = true, true
+		if r.Spec.Context.UID == c.UID && !loopEnd {
+			loopEnd = r.endsLoop()
+			needed = needed || loopEnd || r.countsAsRepair()
 		}
-		limit := keptRuns
-		if r.Spec.Trigger == TriggerRepair {
-			limit = max(limit, c.Spec.Drift.maxRepairs())
-		}
-		kept[r.Spec.Trigger]++
-		if kept[r.Spec.Trigger] > limit && !needed {
+		g := group{trigger: r.Spec.Trigger, applied: r.Status.Apply != nil}
+		kept[g]++
+		if kept[g] > keptRuns && !needed {
 			old = append(old, r)
 		}
 	}

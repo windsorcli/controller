@@ -89,3 +89,84 @@ func TestOldHandoffsAreDeleted(t *testing.T) {
 		}
 	}
 }
+
+// TestFailedPlansDoNotPushOutAppliedHandoffs plans an input again and again
+// while windsor cannot, and then hands over an old version with another digest.
+func TestFailedPlansDoNotPushOutAppliedHandoffs(t *testing.T) {
+	w := newWorld(t)
+	for _, version := range []string{"v1", "v2"} {
+		w.write(inputSpec(version))
+		w.settle()
+		w.wantApplied(inputSpec(version))
+		w.pass(time.Minute)
+	}
+	w.windsor.act = failWith(engine.CommandPlan, "Unavailable", true)
+	w.write(inputSpec("v3"))
+	for range kept + 10 {
+		w.next()
+		w.pass(w.reconcile().After)
+	}
+	if runs := w.runs(); len(runs) > kept+4 {
+		t.Errorf("the context keeps %d runs, want at most %d", len(runs), kept+4)
+	}
+
+	w.windsor.act = goodWindsor
+	moved := inputSpec("v1")
+	moved.Blueprint = blueprintOf("oci://ghcr.io/windsorcli/core:v1", digest("moved"), "dns")
+	w.write(moved)
+	w.settle()
+	r := w.current()
+	w.wantPhase(r.Name, engine.PhaseHeld, engine.ReasonHeld)
+	if holds := r.Status.Holds; len(holds) != 1 || holds[0].Reason != engine.HoldSourceChanged {
+		t.Errorf("the holds are %+v, want one with the reason %s", holds, engine.HoldSourceChanged)
+	}
+}
+
+// TestOtherRepairsDoNotPushOutCountedOnes repairs one difference until the
+// controller stops, and then has many repairs that this count leaves out.
+func TestOtherRepairsDoNotPushOutCountedOnes(t *testing.T) {
+	const limit = 3
+	unchanged := func(w *world) {
+		w.windsor.act = func(c engine.Command, input engine.Input) engine.Report {
+			if c.Kind == engine.CommandPlan {
+				return editDocument(engine.CommandPlan, withChanges(changeOf(routes)))(c, input)
+			}
+			return engine.Report{ExitCode: 1, Document: goodDocument(c.Kind, input, func(d map[string]any) {
+				d["result"] = "Failed"
+				d["clusterChanged"] = false
+				d["error"] = map[string]any{"class": "Internal", "message": "windsor failed", "retryable": false}
+			})}
+		}
+		for range kept + 5 {
+			w.check()
+		}
+	}
+	others := func(w *world) {
+		for _, change := range changesOf(kept + 5) {
+			w.find(change)
+			w.check()
+		}
+	}
+	for name, more := range map[string]func(*world){
+		"repairs that changed nothing":     unchanged,
+		"repairs of different differences": others,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := driftWorld(t, driftSpec(engine.DriftRepair), changeOf(settings))
+			for range limit + 1 {
+				w.check()
+			}
+			w.wantRepairs(limit)
+			w.wantReady(engine.StatusFalse, engine.ReasonRepairLoop)
+			more(w)
+
+			before := len(w.windsor.applied())
+			w.find(changeOf(settings))
+			w.check()
+			if applied := w.windsor.applied(); len(applied) != before {
+				t.Errorf("windsor applied %d more runs, want none", len(applied)-before)
+			}
+			w.wantReady(engine.StatusFalse, engine.ReasonRepairLoop)
+		})
+	}
+}
