@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -27,6 +28,9 @@ var (
 		engine.PhaseChecked, engine.PhaseFailed, engine.PhaseSuperseded,
 	}
 
+	unhealthyDesc = prometheus.NewDesc("windsor_context_unhealthy",
+		"1 when an object of the last applied run of a context is not ready.", []string{"context"}, nil)
+
 	contextGauges = &gauges{}
 )
 
@@ -41,7 +45,7 @@ type gauges struct {
 
 // Describe implements [prometheus.Collector].
 func (g *gauges) Describe(descs chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{phaseDesc, lastAppliedDesc, heldRunsDesc, driftDesc} {
+	for _, d := range []*prometheus.Desc{phaseDesc, lastAppliedDesc, heldRunsDesc, driftDesc, unhealthyDesc} {
 		descs <- d
 	}
 }
@@ -87,6 +91,11 @@ func (g *gauges) set(contexts []v1alpha1.Context, runs []v1alpha1.Run) {
 			drift = float64(c.Status.Drift.Count)
 		}
 		gauge(driftDesc, drift, c.Name)
+		unhealthy := 0.0
+		if ready := meta.FindStatusCondition(c.Status.Conditions, v1alpha1.ConditionReady); ready != nil && ready.Reason == reasonUnhealthy {
+			unhealthy = 1
+		}
+		gauge(unhealthyDesc, unhealthy, c.Name)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

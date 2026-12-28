@@ -12,6 +12,7 @@ composition and the apply, so this repo MUST NOT implement them again.
 | `api/v1alpha1` | The Go types of `Context`, `Run`, and `Approval` |
 | `config/crd` | The CRDs, generated from the Go types |
 | `config/controller` | The manifests that install the controller, without the CRDs |
+| `config/prometheus` | The `PodMonitor` and `PrometheusRule`, which need the Prometheus Operator CRDs |
 | `cmd/controller`, `cmd/runner` | The two programs, one image each |
 | `internal/engine` | The rules and phases of a run |
 | `internal/engine/enginetest` | The contract tests for a `Store` and a `Runner` |

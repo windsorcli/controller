@@ -71,9 +71,9 @@ type place struct {
 }
 
 // testOf has the test of the function that fills a place. The controller gets
-// alerts and metrics in later changes than its first runs, so the place can be
-// empty while that test is pending.
-var testOf = map[string]string{"alerts": "alert-slack", "metrics": "metrics"}
+// metrics in a later change than its first runs, so the place can be empty
+// while that test is pending.
+var testOf = map[string]string{"metrics": "metrics"}
 
 // mayBeEmpty reports whether the place needs no item.
 func mayBeEmpty(place string, pending []string) bool {
@@ -109,7 +109,7 @@ func (p *prober) leaks(ctx context.Context, path, pendingPath string, timeout ti
 	if err != nil {
 		return err
 	}
-	// An alert can arrive some seconds after the run that causes it.
+	// A log or an event can arrive some seconds after the run that causes it.
 	var places []place
 	err = wait.PollUntilContextTimeout(ctx, time.Second, timeout, true, func(ctx context.Context) (bool, error) {
 		if places, err = p.places(ctx, pending); err != nil {
@@ -175,20 +175,15 @@ func (p *prober) places(ctx context.Context, pending []string) ([]place, error) 
 	if err != nil {
 		return nil, err
 	}
-	alerts, plans := map[string]string{}, map[string]string{}
+	plans := map[string]string{}
 	for _, item := range maps.Items {
-		switch {
-		case item.Name == "alerts":
-			if text := item.Data["requests.json"]; text != "" {
-				alerts[item.Name] = decodedJSON(text)
-			}
-		case item.Immutable != nil && *item.Immutable:
+		if item.Immutable != nil && *item.Immutable {
 			if plans[item.Name], err = configMapText(item); err != nil {
 				return nil, err
 			}
 		}
 	}
-	return append(places, place{"alerts", alerts}, place{"stored plans", plans}), nil
+	return append(places, place{"stored plans", plans}), nil
 }
 
 func (p *prober) logs(ctx context.Context, selector string) (map[string]string, error) {
