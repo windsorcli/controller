@@ -125,6 +125,7 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 		Runner:          NewRunner(direct, o.Namespace, o.Job),
 		Logger:          o.Log,
 		GitopsNamespace: o.Namespace,
+		Forced:          store.RecordForced,
 	})
 	certificate := NewCertificate(direct, CertificateOptions{
 		Namespace: o.Namespace, Host: host, Secret: tlsSecretName, ConfigMap: caConfigMap, Log: o.Log,

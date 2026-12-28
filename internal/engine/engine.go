@@ -27,6 +27,12 @@ type Options struct {
 	// GitopsNamespace is the namespace of the Flux objects. When it is empty,
 	// windsor uses its default.
 	GitopsNamespace string
+	// Forced gets the name of a run and the names of the Kustomizations in which
+	// Flux can delete and create objects again, because they have force and the
+	// plan changes them or their source. The engine calls it before it holds or
+	// applies the plan, and again when it has to repeat that step. The default
+	// does nothing.
+	Forced func(ctx context.Context, run string, kustomizations []string) error
 }
 
 // Backoff is a wait that doubles with each run that plans the same input again.
@@ -58,6 +64,7 @@ type Engine struct {
 	backoff         Backoff
 	log             *slog.Logger
 	gitopsNamespace string
+	forced          func(ctx context.Context, run string, kustomizations []string) error
 	judge           func(evidence) verdict
 }
 
@@ -75,6 +82,7 @@ func New(o Options) *Engine {
 		},
 		log:             o.Logger,
 		gitopsNamespace: o.GitopsNamespace,
+		forced:          o.Forced,
 		judge:           judge,
 	}
 	if e.now == nil {
@@ -400,7 +408,9 @@ func (e *Engine) follow(ctx context.Context, r Run, kind CommandKind) (*Result, 
 }
 
 // decide ends the plan of a run that has an outcome. Only here does a run get
-// its apply command.
+// its apply command. The context gets the names of the Kustomizations whose
+// deletes nobody checked in a step of its own, before the rules judge the plan,
+// so that it has them for a held run too.
 func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error {
 	outcome := r.Status.Plan.Outcome
 	if outcome.Result != ResultSucceeded {
@@ -426,13 +436,26 @@ func (e *Engine) decide(ctx context.Context, c Context, r Run, runs []Run) error
 		return e.failReplaced(ctx, r)
 	}
 
+	notChecked := plan.layers(func(k documentLayer) bool { return k.Deletes.Status == deletesNotChecked })
+	if !slices.Equal(notChecked, c.Status.DeletesNotChecked) {
+		c.Status.DeletesNotChecked = notChecked
+		return e.saveContext(ctx, c)
+	}
+
 	decision := e.judge(evidence{context: c, run: r, plan: plan, runs: otherRuns(r, runs)})
-	switch {
-	case decision.refuse != "":
+	if decision.refuse != "" {
 		return e.move(ctx, r, PhaseFailed, ReasonPlanNotJudged, decision.refuse)
-	case len(decision.holds) > 0:
+	}
+	forced := plan.layers(func(k documentLayer) bool { return k.Force })
+	if len(forced) > 0 && e.forced != nil {
+		if err := e.forced(ctx, r.Name, forced); err != nil {
+			return fmt.Errorf("report the Kustomizations with force: %w", err)
+		}
+	}
+	if n := len(decision.holds); n > 0 {
 		r.Status.Holds = decision.holds
-		return e.move(ctx, r, PhaseHeld, ReasonHeld, fmt.Sprintf("the plan has %d holds", len(decision.holds)))
+		return e.move(ctx, r, PhaseHeld, ReasonHeld,
+			fmt.Sprintf("the plan waits for an approval, number of holds: %d. To approve it, run windsor approve %s", n, r.Name))
 	}
 	r.Status.Apply = &CommandStatus{Name: commandName(r.Name, CommandApply)}
 	return e.move(ctx, r, PhaseApplying, ReasonApplying, "windsor applies the plan")

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,6 +41,8 @@ type world struct {
 
 	mu  sync.Mutex
 	now time.Time
+	// forced has a line with the run and the names for each report of Forced.
+	forced []string
 }
 
 func newWorld(t *testing.T) *world {
@@ -77,6 +80,12 @@ func (w *world) newEngine() *engine.Engine {
 	e := engine.New(engine.Options{
 		Store: calls, Runner: calls, Now: w.time,
 		Logger: slog.New(slog.NewTextHandler(w.logs, nil)),
+		Forced: func(_ context.Context, run string, names []string) error {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.forced = append(w.forced, run+": "+strings.Join(names, " "))
+			return nil
+		},
 	})
 	if w.holds {
 		e.HoldEveryPlan()
@@ -472,7 +481,7 @@ func goodDocument(kind engine.CommandKind, input engine.Input, edit func(map[str
 	mustJSON(json.Unmarshal(input.Document, &in))
 	kustomizations := []any{}
 	for _, k := range in.Blueprint.Kustomize {
-		kustomizations = append(kustomizations, map[string]any{"name": k["name"], "deletes": map[string]any{"status": "known"}})
+		kustomizations = append(kustomizations, map[string]any{"name": k["name"], "namespace": "system-gitops", "deletes": map[string]any{"status": "known"}})
 	}
 	document := map[string]any{
 		"schemaVersion":  1,

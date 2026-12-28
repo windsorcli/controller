@@ -656,6 +656,11 @@ func runStatusExample() engine.RunStatus {
 		Holds: []engine.Hold{{
 			Reason: engine.HoldDeleteNotShown, Message: "windsor did not show this delete",
 			Object: &object, Cascades: true, Recreate: true,
+		}, {
+			Reason: engine.HoldDeleteNotShown, Message: "windsor did not show this delete",
+			Object: &engine.ObjectReference{Kind: "Namespace", Name: "apps"}, Cascades: true,
+		}, {
+			Reason: engine.HoldSourceChanged, Message: "the source core has another digest",
 		}},
 		Approval: &engine.ApprovalRecord{Name: "a", ApprovedBy: "first@example.com"},
 		Plan: &engine.CommandStatus{

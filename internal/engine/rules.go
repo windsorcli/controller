@@ -26,10 +26,13 @@ type verdict struct {
 	holds []Hold
 }
 
-// judge decides if a good plan may be applied. No rule for a hold exists yet, so
-// it refuses each plan that such a rule has to look at. A rule for a hold
-// replaces the refusal of the same case here and returns a [Hold] in the
-// verdict.
+// maxDeleteHolds is the largest number of deletes that a run lists as holds, so
+// that a run with very many deletes stays below the size limit of an object.
+const maxDeleteHolds = 500
+
+// judge decides if a good plan may be applied. It returns every reason to hold
+// the run, and refuses a plan that no rule covers. The messages of the holds
+// have only names and digests that the engine checked.
 func judge(e evidence) verdict {
 	refuse := func(format string, args ...any) verdict {
 		return verdict{refuse: fmt.Sprintf(format, args...)}
@@ -39,41 +42,136 @@ func judge(e evidence) verdict {
 	}
 	for _, c := range e.plan.Changes {
 		switch c.Action {
-		case actionCreate, actionChange, actionUnknown:
-		case actionDelete:
-			return refuse("the plan has %d deletes, and this version cannot judge a delete", e.plan.counts().Delete)
+		case actionCreate, actionChange, actionDelete, actionUnknown:
 		default:
 			return refuse("the plan has a change with an unknown action")
 		}
 	}
 	for _, k := range e.plan.Kustomizations {
-		if k.Deletes.Status != deletesKnown {
-			return refuse("the plan does not know the deletes of a Kustomization")
+		switch k.Deletes.Status {
+		case deletesKnown, deletesUnknown, deletesNotChecked:
+		default:
+			return refuse("the plan has a Kustomization with an unknown status of its deletes")
 		}
 	}
 	input, err := readBlueprint(e.run.Spec.Input.Blueprint)
 	if err != nil {
 		return refuse("%s", err)
 	}
-	if len(input.Kustomize) == 0 && e.context.Status.LastApplied != nil {
-		return refuse("the input has no Kustomizations, and an earlier run applied some")
+	changed, err := e.changedSources(input)
+	if err != nil {
+		return refuse("%s", err)
 	}
+	emptied, err := e.emptied(input)
+	if err != nil {
+		return refuse("%s", err)
+	}
+	return verdict{holds: slices.Concat(emptied, changed, e.unknownDeletes(), e.deletesNotShown())}
+}
+
+// deletesNotShown holds each delete whose object is not in the removals of the
+// input. An entry covers one object: the entry of a Kustomization does not cover
+// the objects that Flux deletes with it.
+func (e evidence) deletesNotShown() []Hold {
+	shown := make(map[ObjectReference]bool, len(e.run.Spec.Input.Removals))
+	for _, object := range e.run.Spec.Input.Removals {
+		shown[object] = true
+	}
+	var holds []Hold
+	var more int
+	var rest Hold
+	for _, c := range e.plan.Changes {
+		if c.Action != actionDelete || shown[c.ObjectReference] {
+			continue
+		}
+		if len(holds) == maxDeleteHolds {
+			more++
+			rest.Cascades = rest.Cascades || c.Cascades
+			rest.Recreate = rest.Recreate || c.Recreate
+			continue
+		}
+		object := c.ObjectReference
+		holds = append(holds, Hold{
+			Reason: HoldDeleteNotShown, Message: "windsor did not show this delete to a user",
+			Object: &object, Cascades: c.Cascades, Recreate: c.Recreate,
+		})
+	}
+	if more > 0 {
+		rest.Reason = HoldDeleteNotShown
+		rest.Message = fmt.Sprintf("windsor did not show %d more deletes to a user; the stored plan lists them", more)
+		holds = append(holds, rest)
+	}
+	return holds
+}
+
+// unknownDeletes holds each Kustomization whose deletes windsor could not find
+// out.
+func (e evidence) unknownDeletes() []Hold {
+	var holds []Hold
+	for _, k := range e.plan.Kustomizations {
+		if k.Deletes.Status == deletesUnknown {
+			holds = append(holds, Hold{
+				Reason: HoldPlanUnknown, Message: "the plan does not know what this Kustomization deletes", Object: k.object(),
+			})
+		}
+	}
+	return holds
+}
+
+// changedSources holds each source that has another digest than an earlier run
+// applied for the same URL and version. The message has no URL, because a URL
+// can have a password in it.
+func (e evidence) changedSources(input blueprint) ([]Hold, error) {
+	var holds []Hold
 	for _, s := range input.Sources {
 		earlier, err := e.earlierDigests(s)
 		if err != nil {
-			return refuse("%s", err)
+			return nil, err
 		}
-		if slices.ContainsFunc(earlier, func(digest string) bool { return digest != s.Digest }) {
-			return refuse("the source %s has another digest than an earlier run applied for the same version", s.Name)
+		i := slices.IndexFunc(earlier, func(digest string) bool { return digest != s.Digest })
+		if i < 0 {
+			continue
 		}
+		holds = append(holds, Hold{
+			Reason: HoldSourceChanged,
+			Message: fmt.Sprintf("the source %s has the digest %s, and an earlier run applied %s for the same version",
+				s.Name, cmp.Or(s.Digest, "(none)"), cmp.Or(earlier[i], "(none)")),
+		})
 	}
-	return verdict{}
+	return holds, nil
 }
 
-// earlierDigests returns the digests that two earlier runs had for the version of
-// the source: the newest run that started an apply with this version, and the
-// last applied run.
-func (e evidence) earlierDigests(s blueprintSource) ([]string, error) {
+// emptied holds an input with no Kustomizations when the last applied run, or a
+// later run that started an apply, had some. It also holds when nobody can tell,
+// because somebody deleted the last applied run.
+func (e evidence) emptied(input blueprint) ([]Hold, error) {
+	if len(input.Kustomize) > 0 {
+		return nil, nil
+	}
+	hold := []Hold{{
+		Reason: HoldEmptyInput, Message: "the input has no Kustomizations, and an earlier run applied some",
+	}}
+	last := e.context.Status.LastApplied
+	for _, r := range e.started() {
+		earlier, err := readBlueprint(r.Spec.Input.Blueprint)
+		if err != nil {
+			return nil, err
+		}
+		if len(earlier.Kustomize) > 0 {
+			return hold, nil
+		}
+		if last != nil && last.Run == r.Name {
+			return nil, nil
+		}
+	}
+	if last == nil {
+		return nil, nil
+	}
+	return hold, nil
+}
+
+// started returns the runs that started an apply, the newest first.
+func (e evidence) started() []Run {
 	started := slices.DeleteFunc(slices.Clone(e.runs), func(r Run) bool { return r.Status.Apply == nil })
 	slices.SortFunc(started, func(a, b Run) int {
 		return cmp.Or(
@@ -81,8 +179,15 @@ func (e evidence) earlierDigests(s blueprintSource) ([]string, error) {
 			cmp.Compare(b.Spec.Context.Generation, a.Spec.Context.Generation),
 		)
 	})
+	return started
+}
+
+// earlierDigests returns the digests that two earlier runs had for the version of
+// the source: the newest run that started an apply with this version, and the
+// last applied run.
+func (e evidence) earlierDigests(s blueprintSource) ([]string, error) {
 	var digests []string
-	for _, r := range started {
+	for _, r := range e.started() {
 		last := e.context.Status.LastApplied
 		if len(digests) > 0 && (last == nil || last.Run != r.Name) {
 			continue
