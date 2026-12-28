@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/windsorcli/controller/internal/engine"
 )
@@ -17,6 +18,40 @@ type scenario struct {
 	play func(w *world) engine.ContextSpec
 	// applies is how many times windsor applies when nothing goes wrong.
 	applies int
+	// rests checks the state at the end. When it is nil, the current run is the
+	// one that applied the input last.
+	rests func(w *world)
+}
+
+// wantRest checks the state of the context after a play of the scenario.
+func (s scenario) wantRest(w *world, applied engine.ContextSpec) {
+	w.Helper()
+	if s.rests == nil {
+		w.wantApplied(applied)
+		return
+	}
+	s.rests(w)
+}
+
+// playDrift applies the input, and then finds a changed object in each of the
+// checks.
+func playDrift(spec engine.ContextSpec, checks int) func(w *world) engine.ContextSpec {
+	return func(w *world) engine.ContextSpec {
+		w.write(spec)
+		w.settle()
+		w.find(changeOf(settings))
+		for range checks {
+			w.check()
+		}
+		return spec
+	}
+}
+
+// oneRepair is a context where a second repair of the same difference is a loop.
+func oneRepair() engine.ContextSpec {
+	spec := driftSpec(engine.DriftRepair)
+	spec.Drift.MaxRepairs = 1
+	return spec
 }
 
 var scenarios = []scenario{
@@ -24,14 +59,14 @@ var scenarios = []scenario{
 		w.write(inputSpec("v1"))
 		w.settle()
 		return inputSpec("v1")
-	}, 1},
+	}, 1, nil},
 	{"a newer input while a run plans", func(w *world) engine.ContextSpec {
 		w.write(inputSpec("v1"))
 		w.reconcile()
 		w.write(inputSpec("v2"))
 		w.settle()
 		return inputSpec("v2")
-	}, 1},
+	}, 1, nil},
 	{"a newer input while a run applies", func(w *world) engine.ContextSpec {
 		w.write(inputSpec("v1"))
 		w.next()
@@ -39,7 +74,7 @@ var scenarios = []scenario{
 		w.write(inputSpec("v2"))
 		w.settle()
 		return inputSpec("v2")
-	}, 2},
+	}, 2, nil},
 	{"an apply that finds another plan", func(w *world) engine.ContextSpec {
 		differs := failWith(engine.CommandApply, engine.ClassPlanDiffers, false)
 		applies := 0
@@ -55,14 +90,14 @@ var scenarios = []scenario{
 		w.write(inputSpec("v1"))
 		w.settle()
 		return inputSpec("v1")
-	}, 2},
+	}, 2, nil},
 	{"a deleted run", func(w *world) engine.ContextSpec {
 		w.write(inputSpec("v1"))
 		w.reconcile()
 		w.must(w.store.DeleteRun(w.ctx, w.current().Name))
 		w.settle()
 		return inputSpec("v1")
-	}, 1},
+	}, 1, nil},
 	{"an approval of a held run", func(w *world) engine.ContextSpec {
 		w.holdDeletes()
 		w.write(inputSpec("v1"))
@@ -73,7 +108,18 @@ var scenarios = []scenario{
 			w.settle()
 		}
 		return inputSpec("v1")
-	}, 1},
+	}, 1, nil},
+	{"a drift check", playDrift(inputSpec("v1"), 1), 1, func(w *world) {
+		w.Helper()
+		w.wantPhase(w.current().Name, engine.PhaseChecked, engine.ReasonChecked)
+		w.wantDrift(1, settings)
+	}},
+	{"a repair", playDrift(driftSpec(engine.DriftRepair), 1), 2, nil},
+	{"a repair loop", playDrift(oneRepair(), 2), 2, func(w *world) {
+		w.Helper()
+		w.wantReady(engine.StatusFalse, engine.ReasonRepairLoop)
+		w.wantDrift(1, settings)
+	}},
 }
 
 // atCall calls do after call number n to the store or the runner. It returns a
@@ -113,13 +159,33 @@ func TestRestart(t *testing.T) {
 	for _, s := range scenarios {
 		eachCall(t, s, func(w *world, call int) {
 			happened := w.atCall(call, stop)
-			w.wantApplied(s.play(w))
+			s.wantRest(w, s.play(w))
 			w.wantNoRepeat(s.applies)
 			if !happened() {
 				w.Error("the engine did not stop")
 			}
 		})
 	}
+}
+
+// TestNewInputDuringARepair writes a newer input between each two calls of a
+// check and the repair after it.
+func TestNewInputDuringARepair(t *testing.T) {
+	newer := driftSpec(engine.DriftRepair)
+	newer.Blueprint = inputSpec("v2").Blueprint
+	s := scenario{name: "a repair", play: func(w *world) engine.ContextSpec {
+		spec := playDrift(driftSpec(engine.DriftRepair), 0)(w)
+		w.pass(time.Hour)
+		w.settle()
+		return spec
+	}}
+	eachCall(t, s, func(w *world, call int) {
+		w.atCall(call, func() { w.write(newer) })
+		s.play(w)
+		w.settle()
+		w.wantApplied(newer)
+		w.wantNoRepeat(3)
+	})
 }
 
 // TestRestartTwice stops the engine at each pair of calls.
@@ -134,7 +200,7 @@ func TestRestartTwice(t *testing.T) {
 					stop()
 				}
 			}
-			w.wantApplied(s.play(w))
+			s.wantRest(w, s.play(w))
 			w.wantNoRepeat(s.applies)
 			more = calls >= second
 			if w.Failed() {
@@ -157,7 +223,7 @@ func (w *world) wantNoRepeat(applies int) {
 	}
 	generations := map[int64]string{}
 	for _, r := range w.runs() {
-		if r.Spec.RetryOf != "" {
+		if r.Spec.RetryOf != "" || r.Spec.Trigger != engine.TriggerHandoff {
 			continue
 		}
 		if other := generations[r.Spec.Context.Generation]; other != "" {
@@ -178,7 +244,7 @@ func TestInterleavedInstance(t *testing.T) {
 					w.Errorf("the second instance: %v", err)
 				}
 			})
-			w.wantApplied(s.play(w))
+			s.wantRest(w, s.play(w))
 			w.wantNoRepeat(s.applies)
 			if !happened() {
 				w.Error("the second instance did not run")
@@ -327,7 +393,7 @@ func (w *world) drive(e *engine.Engine, toRest bool) {
 				w.Errorf("wait for command %s: %v", result.Command, err)
 				return
 			}
-		case result.After > 0:
+		case result.After > 0 && !w.waitsForCheck(result):
 			w.pass(result.After)
 		default:
 			return

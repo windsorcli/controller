@@ -38,22 +38,11 @@ func judge(e evidence) verdict {
 	refuse := func(format string, args ...any) verdict {
 		return verdict{refuse: fmt.Sprintf(format, args...)}
 	}
-	if e.run.Spec.Trigger != TriggerHandoff {
-		return refuse("this version cannot judge a plan with the trigger %s", e.run.Spec.Trigger)
+	if t := e.run.Spec.Trigger; t != TriggerHandoff && t != TriggerRepair {
+		return refuse("no rule judges a plan with the trigger %s", t)
 	}
-	for _, c := range e.plan.Changes {
-		switch c.Action {
-		case actionCreate, actionChange, actionDelete, actionUnknown:
-		default:
-			return refuse("the plan has a change with an unknown action")
-		}
-	}
-	for _, k := range e.plan.Kustomizations {
-		switch k.Deletes.Status {
-		case deletesKnown, deletesUnknown, deletesNotChecked:
-		default:
-			return refuse("the plan has a Kustomization with an unknown status of its deletes")
-		}
+	if problem := e.plan.unjudged(); problem != "" {
+		return refuse("%s", problem)
 	}
 	input, err := readBlueprint(e.run.Spec.Input.Blueprint)
 	if err != nil {
@@ -67,7 +56,42 @@ func judge(e evidence) verdict {
 	if err != nil {
 		return refuse("%s", err)
 	}
-	return verdict{holds: slices.Concat(emptied, changed, e.unknownDeletes(), e.deletesNotShown())}
+	return verdict{holds: slices.Concat(emptied, changed, e.tooManyChanges(), e.unknownDeletes(), e.deletesNotShown())}
+}
+
+// unjudged says why no rule covers the plan, or is empty.
+func (d document) unjudged() string {
+	for _, c := range d.Changes {
+		switch c.Action {
+		case actionCreate, actionChange, actionDelete, actionUnknown:
+		default:
+			return "the plan has a change with an unknown action"
+		}
+	}
+	for _, k := range d.Kustomizations {
+		switch k.Deletes.Status {
+		case deletesKnown, deletesUnknown, deletesNotChecked:
+		default:
+			return "the plan has a Kustomization with an unknown status of its deletes"
+		}
+	}
+	return ""
+}
+
+// tooManyChanges holds a repair that writes more objects than the context
+// permits.
+func (e evidence) tooManyChanges() []Hold {
+	if e.run.Spec.Trigger != TriggerRepair {
+		return nil
+	}
+	n, limit := e.plan.counts(), e.context.Spec.Drift.maxChanges()
+	if n.Create+n.Change <= limit {
+		return nil
+	}
+	return []Hold{{
+		Reason:  HoldTooManyChanges,
+		Message: fmt.Sprintf("the repair changes %d objects, and the limit is %d", n.Create+n.Change, limit),
+	}}
 }
 
 // deletesNotShown holds each delete whose object is not in the removals of the

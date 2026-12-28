@@ -68,6 +68,10 @@ type Store interface {
 	// ErrNotFound.
 	UpdateRunStatus(ctx context.Context, r Run) (Run, error)
 
+	// DeleteRun deletes a run and the approvals that name it. The plan document
+	// goes with the run, and MAY go later. A run that does not exist is no error.
+	DeleteRun(ctx context.Context, name string) error
+
 	// Approvals returns the approvals that name the run, in the order of the names
 	// of the approvals.
 	Approvals(ctx context.Context, run string) ([]Approval, error)

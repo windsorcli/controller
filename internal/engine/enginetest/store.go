@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,7 @@ func TestStore(t *testing.T, open func(t *testing.T) StoreAdapter) {
 		{"a Secret keeps its values", secretValues},
 		{"another Secret with the same name has another UID", recreatedSecret},
 		{"approvals belong to a run", approvals},
+		{"a deleted run takes its approvals with it", deleteRun},
 		{"a plan keeps its bytes", planBytes},
 		{"a plan does not change", planOnce},
 		{"a large plan is stored whole or refused with its size", largePlan},
@@ -443,6 +445,38 @@ func approvals(t storeTest) {
 	got, err := t.store.Approvals(t.ctx, "prod-1")
 	t.must(err)
 	t.wantEqual(got, want[1:])
+}
+
+// deleteRun deletes a run with a plan and an approval, and then deletes it again.
+// The plan MAY stay for some time, so the test does not look for it.
+func deleteRun(t storeTest) {
+	c := t.context("prod")
+	for i, name := range []string{"prod-1", "prod-2"} {
+		t.run(name, c)
+		_, err := t.store.CreatePlan(t.ctx, name, []byte("{}"))
+		t.must(err)
+		t.must(t.author.CreateApproval(t.ctx, engine.Approval{
+			Name: "approval-" + name, Run: name, PlanDigest: exampleDigest(strconv.Itoa(i)), ApprovedBy: "first@example.com",
+		}))
+	}
+	t.must(t.store.DeleteRun(t.ctx, "prod-1"))
+	t.must(t.other.DeleteRun(t.ctx, "prod-1"))
+	for _, s := range []engine.Store{t.store, t.other} {
+		_, err := s.Run(t.ctx, "prod-1")
+		t.wantError(err, engine.ErrNotFound)
+		runs, err := s.Runs(t.ctx, "prod")
+		t.must(err)
+		if len(runs) != 1 || runs[0].Name != "prod-2" {
+			t.Errorf("the runs after the delete are %+v, want only prod-2", runs)
+		}
+		for name, want := range map[string]int{"prod-1": 0, "prod-2": 1} {
+			got, err := s.Approvals(t.ctx, name)
+			t.must(err)
+			if len(got) != want {
+				t.Errorf("run %s has the approvals %+v, want %d", name, got, want)
+			}
+		}
+	}
 }
 
 func planBytes(t storeTest) {

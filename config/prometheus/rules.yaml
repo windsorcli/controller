@@ -25,6 +25,9 @@ spec:
             max by (namespace, context) (max_over_time(windsor_context_phase{phase="Failed"}[30m])) == 1
             unless on (namespace, context) windsor_context_phase{phase=~"Applied|Checked|Held"} == 1
             )
+          # A context that nobody changes applied nothing for more than a day, so
+          # one failed drift check matches until its retry succeeds.
+          for: 30m
           labels:
             severity: critical
           annotations:

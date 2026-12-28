@@ -224,11 +224,13 @@ func (s *Store) DeleteContext(_ context.Context, name string) error {
 	return nil
 }
 
-// DeleteRun deletes the run and leaves its plan.
+// DeleteRun implements [engine.Store]. The plan stays, as it does for a while
+// when a garbage collector deletes it.
 func (s *Store) DeleteRun(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.runs, name)
+	maps.DeleteFunc(s.approvals, func(_ string, a engine.Approval) bool { return a.Run == name })
 	return nil
 }
 
