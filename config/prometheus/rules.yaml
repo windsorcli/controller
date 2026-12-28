@@ -7,16 +7,24 @@ spec:
     - name: windsor-controller
       rules:
         - alert: WindsorContextFailed
-          expr: windsor_context_phase{phase="Failed"} == 1
+          # A retry leaves Failed while it plans and applies, so the window
+          # keeps the alert on until a run succeeds.
+          expr: >-
+            max by (namespace, context) (max_over_time(windsor_context_phase{phase="Failed"}[30m])) == 1
+            unless on (namespace, context) windsor_context_phase{phase=~"Applied|Checked|Held"} == 1
           for: 5m
           labels:
             severity: warning
           annotations:
-            summary: The current run of the context {{ $labels.context }} failed.
+            summary: A run of the context {{ $labels.context }} failed and no later run succeeded.
         - alert: WindsorContextStale
           expr: >-
             time() - windsor_context_last_applied_timestamp_seconds > 86400
-            and on (namespace, pod, context) windsor_context_phase{phase="Failed"} == 1
+            and on (namespace, context)
+            (
+            max by (namespace, context) (max_over_time(windsor_context_phase{phase="Failed"}[30m])) == 1
+            unless on (namespace, context) windsor_context_phase{phase=~"Applied|Checked|Held"} == 1
+            )
           labels:
             severity: critical
           annotations:

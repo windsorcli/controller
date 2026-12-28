@@ -197,18 +197,68 @@ func TestNotifierGivesUpOnAReceiverThatFails(t *testing.T) {
 	r.status = http.StatusServiceUnavailable
 	var log bytes.Buffer
 	n := testNotifier(alertClient(t, alertSettings(r), alertRun("smoke-1", "Failed", alertNow)), &log)
+	now := alertNow
+	n.now = func() time.Time { return now }
 
 	pass(t, n)
 	pass(t, n)
-
 	if got := r.count("/slack/marked-path", "smoke-1"); got != 3 {
-		t.Errorf("attempts = %d, want 3", got)
+		t.Errorf("attempts before the wait ends = %d, want 3", got)
 	}
-	if got := log.String(); !strings.Contains(got, "not delivered") ||
+	for _, wait := range append(redeliveryWaits, time.Minute) {
+		now = now.Add(wait)
+		pass(t, n)
+	}
+
+	if got := r.count("/slack/marked-path", "smoke-1"); got != 12 {
+		t.Errorf("attempts = %d, want 12", got)
+	}
+	if got := log.String(); !strings.Contains(got, "is dropped") ||
 		slices.ContainsFunc([]string{"marked-path", "marked-key", r.server.URL}, func(secret string) bool {
 			return strings.Contains(got, secret)
 		}) {
 		t.Errorf("log = %q", got)
+	}
+}
+
+func TestNotifierSendsAgainAfterAShortOutage(t *testing.T) {
+	r := newReceiver(t)
+	r.status = http.StatusTooManyRequests
+	n := testNotifier(alertClient(t, alertSettings(r), alertRun("smoke-1", "Held", alertNow)), io.Discard)
+	now := alertNow
+	n.now = func() time.Time { return now }
+
+	result, err := n.Reconcile(t.Context(), reconcile.Request{})
+	if err != nil || result.RequeueAfter != redeliveryWaits[0] {
+		t.Fatalf("result = %v, error %v", result, err)
+	}
+	r.status = http.StatusOK
+	now = now.Add(result.RequeueAfter)
+	pass(t, n)
+	pass(t, n)
+
+	if got := r.count("/slack/marked-path", "smoke-1"); got != 4 {
+		t.Errorf("requests = %d, want 3 that failed and 1 that arrived", got)
+	}
+}
+
+func TestNotifierSendsOneAlertForRetries(t *testing.T) {
+	r := newReceiver(t)
+	retry := func(name, of string) *v1alpha1.Run {
+		run := alertRun(name, "Failed", alertNow)
+		run.Spec.RetryOf = of
+		return run
+	}
+	c := alertClient(t, alertSettings(r), alertRun("smoke-1", "Failed", alertNow), retry("smoke-2", "smoke-1"))
+	pass(t, testNotifier(c, io.Discard))
+
+	if err := c.Create(t.Context(), retry("smoke-3", "smoke-2")); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, testNotifier(c, io.Discard))
+
+	if got := r.count("/slack/marked-path", "smoke"); got != 1 {
+		t.Errorf("messages = %d, want 1: %q", got, r.got)
 	}
 }
 
