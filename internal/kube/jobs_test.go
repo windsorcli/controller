@@ -24,6 +24,7 @@ import (
 
 	"github.com/windsorcli/controller/internal/engine"
 	"github.com/windsorcli/controller/internal/engine/enginetest"
+	"github.com/windsorcli/controller/internal/kube"
 	"github.com/windsorcli/controller/internal/runner"
 	"github.com/windsorcli/controller/internal/runner/runnertest"
 )
@@ -41,7 +42,7 @@ func actAsProgram() (int, bool) {
 	case len(os.Args) > 2 && os.Args[2] == "kustomize":
 		return windsor(data), true
 	default:
-		return runner.Main(os.Args[1:], os.Stdout, os.Stderr), true
+		return runner.Main(os.Args[1:], os.Stdout, os.Stderr, kube.PlanSecrets), true
 	}
 }
 
@@ -285,7 +286,15 @@ func (n *node) startContainer(pod *corev1.Pod, name, uid string) error {
 	replaced := map[string]string{
 		"--controller": n.endpoint.URL, "--ca-file": n.endpoint.CAFile, "--token-file": tokenFile, "--work-dir": dir,
 	}
-	args := []string{"--windsor=" + os.Args[0]}
+	config, err := kubeconfig()
+	if err != nil {
+		return err
+	}
+	configFile := filepath.Join(n.dir, "kubeconfig-"+string(pod.UID))
+	if err := os.WriteFile(configFile, config, 0o600); err != nil {
+		return err
+	}
+	args := []string{"--windsor=" + os.Args[0], "--kubeconfig=" + configFile}
 	for _, arg := range pod.Spec.Containers[0].Args {
 		flag, _, _ := strings.Cut(arg, "=")
 		if value, ok := replaced[flag]; ok {

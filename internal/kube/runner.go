@@ -103,11 +103,24 @@ func NewRunner(c client.Client, namespace string, o JobOptions) *Runner {
 	return &Runner{client: c, namespace: namespace, options: o}
 }
 
-// Start implements [engine.Runner]. The run of the command MUST exist.
+// Start implements [engine.Runner]. The run of the command MUST exist. Before a
+// plan it lets the Job read the Secrets of the sources in the blueprint, because
+// windsor signs in to a registry with them. The Job gets no right to a Secret of
+// the controller or a Secret that windsor hands off.
 func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 	var run v1alpha1.Run
 	if err := r.client.Get(ctx, r.key(c.Run), &run); err != nil {
 		return "", storeError(err, "read the run %s", c.Run)
+	}
+	if c.Kind == engine.CommandPlan {
+		account := engine.ObjectName{Namespace: r.namespace, Name: r.options.PlanServiceAccount}
+		names, err := r.withoutReserved(ctx, registrySecrets(&run.Spec.Input.Blueprint))
+		if err != nil {
+			return "", err
+		}
+		if err := permit(ctx, r.client, r.key(registryRole), names, account); err != nil {
+			return "", err
+		}
 	}
 	job := r.job(c, &run)
 	err := storeError(r.client.Create(ctx, job), "create the Job %s", c.Name)
@@ -124,6 +137,26 @@ func (r *Runner) Start(ctx context.Context, c engine.Command) (string, error) {
 		return "", err
 	}
 	return string(job.UID), nil
+}
+
+// withoutReserved returns the names without the Secrets that only the controller
+// can read. A name that has no Secret stays.
+func (r *Runner) withoutReserved(ctx context.Context, names []string) ([]string, error) {
+	var allowed []string
+	for _, name := range names {
+		if name == tlsSecretName {
+			continue
+		}
+		var secret metav1.PartialObjectMetadata
+		secret.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+		if err := client.IgnoreNotFound(r.client.Get(ctx, r.key(name), &secret)); err != nil {
+			return nil, storeError(err, "read the Secret %s", name)
+		}
+		if secret.Labels[handoffLabel] != "true" {
+			allowed = append(allowed, name)
+		}
+	}
+	return allowed, nil
 }
 
 // Status implements [engine.Runner]. It finds a pod whose Job is gone, because
@@ -312,6 +345,17 @@ func (r *Runner) job(c engine.Command, run *v1alpha1.Run) *batchv1.Job {
 		owner               = ownedBy(run)
 	)
 	owner.Controller = &yes
+	args := []string{
+		"--controller=" + r.options.Endpoint,
+		"--run=" + c.Run,
+		"--step=" + string(c.Kind),
+		"--token-file=" + path.Join(controllerDir, tokenFile),
+		"--ca-file=" + path.Join(controllerDir, caFile),
+		"--work-dir=" + workDir,
+	}
+	if c.Kind == engine.CommandApply {
+		args = append(args, "--plan-service-account="+r.key(r.options.PlanServiceAccount).String())
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace:       r.namespace,
@@ -344,15 +388,8 @@ func (r *Runner) job(c engine.Command, run *v1alpha1.Run) *batchv1.Job {
 					Containers: []corev1.Container{{
 						Name:  containerName,
 						Image: r.options.Image,
-						Args: []string{
-							"--controller=" + r.options.Endpoint,
-							"--run=" + c.Run,
-							"--step=" + string(c.Kind),
-							"--token-file=" + path.Join(controllerDir, tokenFile),
-							"--ca-file=" + path.Join(controllerDir, caFile),
-							"--work-dir=" + workDir,
-						},
-						Env: []corev1.EnvVar{{Name: "HOME", Value: workDir}},
+						Args:  args,
+						Env:   []corev1.EnvVar{{Name: "HOME", Value: workDir}},
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU:    resource.MustParse("100m"),

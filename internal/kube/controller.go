@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -44,7 +46,10 @@ type Options struct {
 	HealthAddress string
 	// Job has the settings of the Jobs. Run sets its Endpoint and CAConfigMap.
 	Job JobOptions
-	Log *slog.Logger
+	// UnusedSecretAge is the age at which a handoff Secret that nothing uses is
+	// deleted.
+	UnusedSecretAge time.Duration
+	Log             *slog.Logger
 }
 
 func (o Options) validate() error {
@@ -61,6 +66,8 @@ func (o Options) validate() error {
 		return errors.New("a time limit of the Jobs is shorter than one second")
 	case o.Job.Memory.Sign() <= 0:
 		return errors.New("the memory limit of the Jobs is not positive")
+	case o.UnusedSecretAge < time.Second:
+		return errors.New("the age of an unused handoff Secret is shorter than one second")
 	}
 	return nil
 }
@@ -88,9 +95,12 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 	}
 	timeout := shutdownTimeout
 	m, err := manager.New(config, manager.Options{
-		Scheme:                        scheme,
-		Logger:                        logger,
-		Cache:                         cache.Options{DefaultNamespaces: map[string]cache.Config{o.Namespace: {}}},
+		Scheme: scheme,
+		Logger: logger,
+		Cache: cache.Options{
+			DefaultNamespaces: map[string]cache.Config{o.Namespace: {}},
+			ByObject:          map[client.Object]cache.ByObject{&corev1.Secret{}: {Label: labels.SelectorFromSet(labels.Set(handoffSecrets))}},
+		},
 		Metrics:                       metricsserver.Options{BindAddress: o.MetricsAddress},
 		HealthProbeBindAddress:        o.HealthAddress,
 		LeaderElection:                true,
@@ -132,6 +142,7 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 		m.AddHealthzCheck("ping", healthz.Ping),
 		m.AddReadyzCheck("certificate", certificate.Ready),
 		NewReconciler(direct, o.Namespace, e).SetupWithManager(m),
+		NewCleaner(direct, o.Namespace, o.UnusedSecretAge, o.Log).SetupWithManager(m),
 	); err != nil {
 		return fmt.Errorf("set up the manager: %w", err)
 	}

@@ -24,7 +24,6 @@ labels:
     includeTemplates: true
 resources:
   - alerts.yaml
-  - registry-secret.yaml
   - runner-endpoint.yaml
   - ../../../config/controller
 images:
@@ -45,3 +44,10 @@ patches:
                 env:
                   - name: RUNNER_IMAGE
                     value: runner-stub:dev
+  - target:
+      kind: Deployment
+      name: windsor-controller
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --unused-secret-age=10s

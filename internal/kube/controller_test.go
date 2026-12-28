@@ -20,7 +20,7 @@ func controllerOptions(namespace string) kube.Options {
 	return kube.Options{
 		Namespace: namespace, Service: "windsor-controller",
 		EndpointAddress: "127.0.0.1:0", MetricsAddress: "0", HealthAddress: "0",
-		Job: jobOptions(), Log: slog.New(slog.DiscardHandler),
+		Job: jobOptions(), UnusedSecretAge: time.Hour, Log: slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -99,6 +99,7 @@ func TestControllerRefusesWrongOptions(t *testing.T) {
 		{"image", func(o *kube.Options) { o.Job.Image = "" }, "image"},
 		{"account", func(o *kube.Options) { o.Job.PlanServiceAccount = "" }, "ServiceAccount"},
 		{"time limit", func(o *kube.Options) { o.Job.PlanTimeout = 0 }, "time limit"},
+		{"secret age", func(o *kube.Options) { o.UnusedSecretAge = 0 }, "handoff Secret"},
 		{"memory", func(o *kube.Options) { o.Job.Memory.Set(0) }, "memory"},
 	}
 	for _, tt := range tests {

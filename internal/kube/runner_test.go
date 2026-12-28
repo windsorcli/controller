@@ -3,6 +3,7 @@ package kube_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -191,6 +192,9 @@ func TestJob(t *testing.T) {
 	}
 	if pod.ServiceAccountName != "windsor-apply" {
 		t.Errorf("the service account is %s", pod.ServiceAccountName)
+	}
+	if want := "--plan-service-account=" + f.namespace + "/windsor-plan"; !slices.Contains(pod.Containers[0].Args, want) {
+		t.Errorf("the arguments of the apply Job are %s, want %s", pod.Containers[0].Args, want)
 	}
 	if !metav1.IsControlledBy(&f.job, &metav1.ObjectMeta{UID: runUID(t, f.namespace, "prod-1")}) {
 		t.Errorf("the owner of the Job is %v, want its run", f.job.OwnerReferences)

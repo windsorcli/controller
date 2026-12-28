@@ -18,6 +18,11 @@ import (
 const (
 	firstDelay = time.Second
 	lastDelay  = 10 * time.Second
+	// rightsTimeout is how long the outcome can wait for the rights of the plan
+	// Job. It is a part of the time that a stopped container has to end.
+	rightsTimeout = 10 * time.Second
+
+	noAnswer = "the controller did not answer"
 )
 
 // podKubeconfig uses the service account of the pod. It names the token file, so
@@ -41,16 +46,23 @@ contexts:
 current-context: pod
 `
 
+// PlanRights lets a ServiceAccount read the Secrets, and takes away its right to
+// read any other Secret that an earlier call gave. It connects to the cluster
+// with the kubeconfig. Its error MUST have no secret value.
+type PlanRights func(ctx context.Context, kubeconfig []byte, account engine.ObjectName, secrets []engine.ObjectName) error
+
 type options struct {
-	client     exchange.ClientOptions
-	kubeconfig string
-	windsor    string
-	workDir    string
+	client      exchange.ClientOptions
+	kubeconfig  string
+	windsor     string
+	workDir     string
+	planAccount engine.ObjectName
 }
 
 type runner struct {
 	options
 	client         *exchange.Client
+	rights         PlanRights
 	log            *slog.Logger
 	stdout, stderr *os.File
 	relay          relay
@@ -65,7 +77,7 @@ func (r *runner) run(ctx context.Context) int {
 	if code != ExitOK {
 		return code
 	}
-	err := r.retry(context.WithoutCancel(ctx), "outcome", func(ctx context.Context) error {
+	err := r.retry(context.WithoutCancel(ctx), noAnswer, "outcome", func(ctx context.Context) error {
 		return r.client.Outcome(ctx, report)
 	})
 	if err != nil {
@@ -97,7 +109,7 @@ func (r *runner) command(ctx context.Context) (engine.Report, int) {
 	}()
 
 	var input engine.Input
-	err = r.retry(ctx, "input", func(ctx context.Context) (err error) {
+	err = r.retry(ctx, noAnswer, "input", func(ctx context.Context) (err error) {
 		input, err = r.client.Input(ctx)
 		return err
 	})
@@ -120,6 +132,9 @@ func (r *runner) command(ctx context.Context) (engine.Report, int) {
 		return engine.Report{}, ExitNotStarted
 	}
 	document, err := os.ReadFile(files.outcome())
+	if r.client.Kind() == engine.CommandApply {
+		r.permitPlan(ctx, files.kubeconfig, input, err == nil && exitCode == 0)
+	}
 	if err != nil {
 		r.log.Error("windsor ended and left no outcome document", "exitCode", exitCode, "error", err)
 		return engine.Report{}, ExitNoOutcome
@@ -128,16 +143,36 @@ func (r *runner) command(ctx context.Context) (engine.Report, int) {
 	return engine.Report{ExitCode: exitCode, Document: document}, ExitOK
 }
 
-// retry sends a request until the controller accepts it, or refuses it, or ctx
+// permitPlan lets the plan Job read the Secrets that windsor wrote, also after an
+// apply that failed. An error does not change the outcome, because the apply is
+// done, and the next one writes the rights again.
+func (r *runner) permitPlan(ctx context.Context, kubeconfig []byte, input engine.Input, applied bool) {
+	if r.planAccount == (engine.ObjectName{}) {
+		return
+	}
+	secrets, err := input.WrittenSecrets(applied)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rightsTimeout)
+		defer cancel()
+		err = r.retry(ctx, "the API server did not accept the rights of the plan Job", "rights", func(ctx context.Context) error {
+			return r.rights(ctx, kubeconfig, r.planAccount, secrets)
+		})
+	}
+	if err != nil {
+		r.log.Error("the plan Job cannot read each Secret that windsor wrote", "error", err)
+	}
+}
+
+// retry sends a request until it succeeds, or the controller refuses it, or ctx
 // ends. It has no other limit, because the controller can be away for as long as
-// the command is allowed to run.
-func (r *runner) retry(ctx context.Context, what string, send func(context.Context) error) error {
+// the command is allowed to run. It logs the problem after each try that failed.
+func (r *runner) retry(ctx context.Context, problem, what string, send func(context.Context) error) error {
 	for delay := firstDelay; ; delay = min(2*delay, lastDelay) {
 		err := send(ctx)
 		if err == nil || errors.Is(err, engine.ErrRefused) || ctx.Err() != nil {
 			return err
 		}
-		r.log.Warn("the controller did not answer", "request", what, "nextTry", delay, "error", err)
+		r.log.Warn(problem, "request", what, "nextTry", delay, "error", err)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

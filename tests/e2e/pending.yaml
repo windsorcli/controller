@@ -23,8 +23,6 @@
 - force-reported
 - git-source-not-checked
 - install-from-package
-- job-rights
-- old-secrets-removed
 - plan-unknown-held
 - real-bootstrap
 - real-destroy
@@ -32,7 +30,6 @@
 - real-held-delete
 - real-one-writer
 - real-upgrade
-- registry-sign-in
 - secret-leaves-input
 - source-digest-moved
 - superseded
