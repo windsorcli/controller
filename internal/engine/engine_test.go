@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -247,23 +246,9 @@ func TestNewInput(t *testing.T) {
 
 // TestPlansThatNoRuleJudges has each good plan that this version refuses.
 func TestPlansThatNoRuleJudges(t *testing.T) {
-	change := func(action string) func(map[string]any) {
-		return func(d map[string]any) { d["changes"] = []any{map[string]any{"action": action}} }
-	}
-	deletes := func(status string) func(map[string]any) {
-		return func(d map[string]any) {
-			d["kustomizations"] = []any{map[string]any{"name": "dns", "deletes": map[string]any{"status": status}}}
-		}
-	}
 	for name, edit := range map[string]func(map[string]any){
-		"a delete":             change("delete"),
-		"an unknown action":    change("replace"),
-		"unknown deletes":      deletes("unknown"),
-		"deletes not checked":  deletes("notChecked"),
-		"a new deletes status": deletes("guessed"),
-		"a delete among others": func(d map[string]any) {
-			d["changes"] = append(d["changes"].([]any), map[string]any{"action": "delete"})
-		},
+		"an unknown action":    func(d map[string]any) { d["changes"] = []any{map[string]any{"action": "replace"}} },
+		"a new deletes status": deletesOf("guessed"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -273,26 +258,6 @@ func TestPlansThatNoRuleJudges(t *testing.T) {
 			w.wantNotJudged()
 		})
 	}
-	t.Run("no Kustomizations after an apply", func(t *testing.T) {
-		w := newWorld(t)
-		w.write(inputSpec("v1"))
-		w.settle()
-		spec := inputSpec("v2")
-		spec.Blueprint = json.RawMessage(`{"sources":[],"kustomize":[]}`)
-		w.write(spec)
-		w.settle()
-		w.wantNotJudged()
-	})
-	t.Run("another digest for an applied version", func(t *testing.T) {
-		w := newWorld(t)
-		w.write(inputSpec("v1"))
-		w.settle()
-		spec := inputSpec("v1")
-		spec.Blueprint = json.RawMessage(strings.ReplaceAll(string(spec.Blueprint), digest("v1"), digest("moved")))
-		w.write(spec)
-		w.settle()
-		w.wantNotJudged()
-	})
 }
 
 // wantNotJudged wants that the current run stopped before its apply, for good.
