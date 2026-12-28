@@ -46,6 +46,11 @@ func TestController(t *testing.T) {
 	go func() { ended <- kube.Run(ctx, restConfig, o) }()
 
 	eventually(t, "the controller is ready", func() bool {
+		select {
+		case err := <-ended:
+			t.Fatalf("the controller ended with %v", err)
+		default:
+		}
 		response, err := http.Get("http://" + o.HealthAddress + "/readyz")
 		if err != nil {
 			return false
