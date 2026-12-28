@@ -1,0 +1,82 @@
+name: publish
+
+# Publishes the two images and the install package of a release to
+# ghcr.io/windsorcli. Only a person starts it.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to publish, such as v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+      REGISTRY: ghcr.io/windsorcli
+      PLATFORMS: linux/amd64,linux/arm64
+    steps:
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$TAG' is not a release tag, such as v0.1.0."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Install tools
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.7
+
+      - name: Sign in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # The package is pushed last, so a run that failed before it can start again.
+      - name: Refuse a version that the registry has
+        run: |
+          ref="$REGISTRY/controller:$TAG"
+          if out="$(docker buildx imagetools inspect "$ref" 2>&1)"; then
+            echo "::error::The registry has $ref. Publish a new version."
+            exit 1
+          fi
+          if ! grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+            echo "$out"
+            echo "::error::Cannot tell if the registry has $ref."
+            exit 1
+          fi
+
+      - name: Create a builder for more than one platform
+        run: docker buildx create --driver docker-container --use
+
+      - name: Check that the runner image has windsor
+        run: |
+          docker buildx build --platform "$PLATFORMS" --target runner --output "type=local,dest=$RUNNER_TEMP/runner" .
+          for platform in ${PLATFORMS//,/ }; do
+            if [ ! -x "$RUNNER_TEMP/runner/${platform//\//_}/usr/local/bin/windsor" ]; then
+              echo "::error::The runner image for $platform has no /usr/local/bin/windsor, so no run can plan or apply. Add windsor to the runner target of the Dockerfile before you publish."
+              exit 1
+            fi
+          done
+
+      - name: Publish the images and the package
+        run: task publish REGISTRY="$REGISTRY" VERSION="$TAG" PLATFORMS="$PLATFORMS"

@@ -22,7 +22,6 @@
 - empty-input-held
 - force-reported
 - git-source-not-checked
-- install-from-package
 - plan-unknown-held
 - real-bootstrap
 - real-destroy
