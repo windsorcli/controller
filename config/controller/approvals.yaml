@@ -1,0 +1,29 @@
+# The policy checks creation only. A policy that also checks an update refuses
+# the garbage collector, which updates an Approval that it deletes. The CRD
+# refuses a change of the spec.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: windsor-approvals
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [windsorcli.dev]
+        apiVersions: ['*']
+        operations: [CREATE]
+        resources: [approvals]
+  validations:
+    - expression: object.spec.approvedBy == request.userInfo.username
+      messageExpression: >-
+        'spec.approvedBy must be the user who creates the Approval, ' +
+        request.userInfo.username
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: windsor-approvals
+spec:
+  policyName: windsor-approvals
+  validationActions: [Deny]

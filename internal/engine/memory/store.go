@@ -262,6 +262,14 @@ func (s *Store) CreateApproval(_ context.Context, a engine.Approval) error {
 	return nil
 }
 
+// DeleteApproval deletes an approval.
+func (s *Store) DeleteApproval(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.approvals, name)
+	return nil
+}
+
 // Dump returns every stored context, run, and approval as JSON. A test searches
 // it for values that MUST NOT be stored.
 func (s *Store) Dump() ([]byte, error) {
