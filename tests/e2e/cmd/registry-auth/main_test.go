@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,7 +16,8 @@ import (
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
 	var out strings.Builder
-	if err := run("localhost:5001", dir, &out); err != nil {
+	hosts := filepath.Join(dir, "hosts.toml")
+	if err := run("localhost:5001", dir, "http://node:30500", hosts, &out); err != nil {
 		t.Fatal(err)
 	}
 	data, err := fs.ReadFile(os.DirFS(dir), "config.json")
@@ -41,6 +43,14 @@ func TestRun(t *testing.T) {
 		t.Error("the Secret for Flux and config.json differ")
 	}
 	name, hash, _ := strings.Cut(strings.TrimSpace(htpasswd.StringData["htpasswd"]), ":")
+	toml, err := fs.ReadFile(os.DirFS(dir), "hosts.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "server = \"http://node:30500\"\n\n[host.\"http://node:30500\".header]\n  Authorization = \"Basic " + config.Auths["localhost:5001"].Auth + "\"\n"
+	if string(toml) != want {
+		t.Errorf("hosts.toml is %q", toml)
+	}
 	for _, host := range []string{"localhost:5001", clusterHost} {
 		got := config.Auths[host]
 		if got.Username != name || bcrypt.CompareHashAndPassword([]byte(hash), []byte(got.Password)) != nil {

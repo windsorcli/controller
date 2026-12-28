@@ -12,7 +12,6 @@
 - drift-report
 - drift-secret
 - drift-too-large
-- install-from-package
 - real-bootstrap
 - real-destroy
 - real-disconnect
