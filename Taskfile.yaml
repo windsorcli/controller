@@ -170,6 +170,9 @@ tasks:
           ref="{{.REGISTRY}}/$name:{{.VERSION}}"
           docker buildx build {{if .PLATFORMS}}--platform "{{.PLATFORMS}}"{{end}} \
             --provenance=false --sbom=false \
+            --label org.opencontainers.image.source=https://github.com/windsorcli/controller \
+            --label "org.opencontainers.image.revision=$commit" \
+            --label "org.opencontainers.image.version={{.VERSION}}" \
             --build-arg VERSION="{{.VERSION}}" --build-arg COMMIT="$commit" \
             --file "$dockerfile" --target "$target" --tag "$ref" --push . >&2
           digest="$(docker buildx imagetools inspect "$ref" --format '{{"{{.Manifest.Digest}}"}}')"
