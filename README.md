@@ -11,6 +11,22 @@ context from inside the cluster. It starts the
 The operator is not usable yet: `controller` and `runner` build and
 report their version, and do nothing else.
 
+## Remove the controller
+
+When Flux removes the install package, the CustomResourceDefinitions stay,
+and so do the `Context`, `Run` and `Approval` objects. A new install of the
+package finds them.
+
+To uninstall everything, delete the CRDs after the package is gone. This
+command also deletes every `Context`, `Run` and `Approval` in the cluster:
+
+```bash
+kubectl delete crd approvals.windsorcli.dev contexts.windsorcli.dev runs.windsorcli.dev
+```
+
+Only Flux keeps the CRDs. If you delete the package with `kubectl delete`, the
+CRDs and their objects are deleted with it.
+
 ## Develop
 
 Install [aqua](https://aquaproj.github.io/), then:

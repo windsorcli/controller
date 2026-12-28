@@ -33,6 +33,7 @@ jobs:
       - run: task lint:imports
       - run: task lint:generated
       - run: task lint:namespace
+      - run: task lint:crds
 
   test:
     name: test
