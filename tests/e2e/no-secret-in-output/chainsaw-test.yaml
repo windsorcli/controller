@@ -4,8 +4,8 @@ metadata:
   name: no-secret-in-output
 spec:
   description: >-
-    A marked secret value reaches no status, event, log, alert, metric, or
-    stored plan, after a run that applies and a run that fails. probe leaks
+    A marked secret value reaches no status, event, log, metric, or stored
+    plan, after a run that applies and a run that fails. probe leaks
     searches for the value and each of its lines as plain text, in base64, with
     JSON escapes, with URL encoding, and as an unsalted SHA-256.
   steps:
@@ -36,9 +36,6 @@ spec:
                     - 'query: marked%2Fone%2B%221%22%26%3C%C3%A9%3E%3D%5C%3F~~'
                     - 'JSON: marked/one+\"1\"&<é>=\\?~~'
                 apply: *command
-    - name: set up the alert receiver
-      use:
-        template: ../steps/alert-receiver.yaml
     - name: set up the handoff
       use:
         template: ../steps/hand-off.yaml

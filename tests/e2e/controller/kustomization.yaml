@@ -7,7 +7,6 @@
 # /usr/local/bin/windsor.
 #
 # The controller that this folder installs MUST:
-# - send alerts as alerts.yaml says;
 # - serve the runner at the address in runner-endpoint.yaml;
 # - delete a handoff Secret that no Context names after 10 seconds, as a setting
 #   of the program, so that old-secrets-removed does not wait for one hour;
@@ -23,7 +22,6 @@ labels:
       e2e.windsorcli.dev/controller: 'true'
     includeTemplates: true
 resources:
-  - alerts.yaml
   - runner-endpoint.yaml
   - ../../../config/controller
 images:
@@ -51,6 +49,3 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --unused-secret-age=10s
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --alert-secret=e2e-alerts

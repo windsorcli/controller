@@ -5,7 +5,7 @@ RUN go mod download
 COPY . .
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -o /out/ ./tests/e2e/cmd/windsor ./tests/e2e/cmd/outcome ./tests/e2e/cmd/receiver ./tests/e2e/cmd/sender
+    go build -trimpath -o /out/ ./tests/e2e/cmd/windsor ./tests/e2e/cmd/outcome ./tests/e2e/cmd/sender
 
 # The image runner:dev of the root Dockerfile, with the stub on its PATH.
 FROM runner:dev AS runner

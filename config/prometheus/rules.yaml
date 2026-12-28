@@ -29,6 +29,13 @@ spec:
             severity: critical
           annotations:
             summary: The context {{ $labels.context }} fails and applied nothing for more than a day.
+        - alert: WindsorContextUnhealthy
+          expr: windsor_context_unhealthy == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Objects that the context {{ $labels.context }} applied are not ready.
         - alert: WindsorContextHeld
           expr: windsor_context_held_runs > 0
           for: 15m

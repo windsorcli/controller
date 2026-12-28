@@ -63,9 +63,9 @@ func TestSearch(t *testing.T) {
 	if got := search([]place{{"events", map[string]string{"e": "a short line"}}}, forms, nil); len(got) != 0 {
 		t.Errorf("got %q", got)
 	}
-	empty := []place{{"alerts", nil}, {"events", nil}, {"metrics", nil}}
+	empty := []place{{"events", nil}, {"metrics", nil}}
 	if diff := cmp.Diff([]string{"nothing to search in: events", "nothing to search in: metrics"},
-		search(empty, forms, []string{"alert-slack", "events"})); diff != "" {
+		search(empty, forms, []string{"events"})); diff != "" {
 		t.Error(diff)
 	}
 	if got := search([]place{{"events", nil}}, forms, nil); len(got) != 1 {

@@ -1,7 +1,8 @@
-# The alerting rules on the metrics of the controller. A cluster needs the
-# Prometheus Operator CRDs to apply them, so config/controller does not have them.
+# The scrape of the controller and the alerting rules on its metrics. A cluster
+# needs the Prometheus Operator CRDs to apply them, so config/controller does not have them.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: system-gitops
 resources:
+  - monitor.yaml
   - rules.yaml

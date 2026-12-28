@@ -49,10 +49,7 @@ type Options struct {
 	// UnusedSecretAge is the age at which a handoff Secret that nothing uses is
 	// deleted.
 	UnusedSecretAge time.Duration
-	// AlertSecret names the Secret with the settings of the alerts. Empty turns
-	// alerts off, and so does a Secret that does not exist.
-	AlertSecret string
-	Log         *slog.Logger
+	Log             *slog.Logger
 }
 
 func (o Options) validate() error {
@@ -146,7 +143,6 @@ func Run(ctx context.Context, config *rest.Config, o Options) error {
 		m.AddReadyzCheck("certificate", certificate.Ready),
 		NewReconciler(direct, o.Namespace, e).SetupWithManager(m),
 		NewCleaner(direct, o.Namespace, o.UnusedSecretAge, o.Log).SetupWithManager(m),
-		NewNotifier(direct, o.Namespace, o.AlertSecret, o.Log).SetupWithManager(m),
 	); err != nil {
 		return fmt.Errorf("set up the manager: %w", err)
 	}
