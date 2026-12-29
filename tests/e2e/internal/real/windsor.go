@@ -94,11 +94,9 @@ func (p *project) bootstrap(ctx context.Context) error {
 	if err := os.MkdirAll(p.dir, 0o750); err != nil {
 		return err
 	}
-	// windsor finds the root of its project with git.
-	git := exec.CommandContext(ctx, "git", "init", "--quiet")
-	git.Dir = p.dir
-	if out, err := git.CombinedOutput(); err != nil {
-		return fmt.Errorf("git init: %w: %s", err, out)
+	// Without this file, windsor uses the project ~/.config/windsor of the user.
+	if err := os.WriteFile(filepath.Join(p.dir, "windsor.yaml"), []byte("version: v1alpha2\n"), 0o600); err != nil {
+		return err
 	}
 	args := []string{"bootstrap", contextName, "--platform", "docker", "--blueprint", p.config.Core.From, "--yes"}
 	for _, value := range p.config.Set {

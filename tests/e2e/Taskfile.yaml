@@ -11,6 +11,17 @@ vars:
   # have a cluster.
   E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}{{.E2E_SUFFIX}}'
   E2E_KUBECONFIG: '{{.E2E_DIR}}/kubeconfig'
+  # The program real makes the project of the context in bin/e2e-real.
+  REAL_DIR: '{{.ROOT_DIR}}/bin/e2e-windsor'
+  # windsor writes to ~/.config/windsor and Terraform reads ~/.terraformrc, so
+  # the real tests have their own HOME. Docker and aqua need the paths that they
+  # otherwise find from HOME.
+  REAL_ENV: >-
+    DOCKER_HOST="$(docker context inspect --format '{{`{{.Endpoints.docker.Host}}`}}')"
+    AQUA_ROOT_DIR="$(aqua root-dir)"
+    PATH="{{.REAL_DIR}}:$(aqua root-dir)/bin:$PATH"
+    E2E_WINDSOR="{{.REAL_DIR}}/windsor"
+    HOME="{{.REAL_DIR}}/home"
 
 tasks:
   default:
@@ -80,6 +91,38 @@ tasks:
             tests/e2e {{.CLI_ARGS}}
         ignore_error: true
       - '"{{.E2E_DIR}}/suite" {{if or .CLI_ARGS (ne .E2E_SHARDS "1")}}--partial{{end}} "{{.E2E_DIR}}/report.json"'
+
+  real:
+    desc: Run the tests with a real windsor. Each test makes its own cluster. Pass arguments to Chainsaw after --
+    preconditions:
+      - sh: test ! -e "{{.ROOT_DIR}}/bin/e2e-real"
+        msg: The context of an earlier test exists. Run 'task e2e:real:down' to remove it.
+    cmds:
+      - task: real:build
+      - rm -f "{{.REAL_DIR}}/report.json"
+      - cmd: |
+          {{.REAL_ENV}} chainsaw test --no-cluster --config tests/e2e/chainsaw-real.yaml \
+            --report-format JSON --report-path "{{.REAL_DIR}}" --report-name report \
+            --include-test-regex 'chainsaw/real-' tests/e2e {{.CLI_ARGS}}
+        ignore_error: true
+      - '"{{.REAL_DIR}}/suite" --partial "{{.REAL_DIR}}/report.json"'
+
+  real:build:
+    desc: Build the windsor of the real tests, and the runner image that has it
+    cmds:
+      - mkdir -p "{{.REAL_DIR}}/home"
+      - go build -o "{{.REAL_DIR}}/" ./tests/e2e/cmd/real ./tests/e2e/cmd/suite
+      - docker build --file tests/e2e/real.Dockerfile --target windsor --platform "{{OS}}/{{ARCH}}" --output "{{.REAL_DIR}}" .
+      - docker build --target runner --tag runner:dev .
+      - docker build --file tests/e2e/real.Dockerfile --target runner --tag runner-real:dev .
+      - docker run --rm --entrypoint windsor runner-real:dev version
+
+  real:down:
+    desc: Remove the context that an interrupted real test left
+    # The program real finds the project from the folder of a test.
+    dir: tests/e2e/real-bootstrap
+    cmds:
+      - '{{.REAL_ENV}} "{{.REAL_DIR}}/real" down'
 
   check:
     desc: Compare the reports of all shards with the pending list. Pass the reports after --

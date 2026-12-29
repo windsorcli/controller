@@ -18,6 +18,15 @@
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^envtest-v(?<version>.+)$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the windsor of the tests with a real windsor",
+      "managerFilePatterns": ["/^tests/e2e/real\\.Dockerfile$/"],
+      "matchStrings": ["ARG WINDSOR_VERSION=(?<currentValue>v\\S+)"],
+      "depNameTemplate": "windsorcli/cli",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [

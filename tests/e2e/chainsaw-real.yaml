@@ -1,0 +1,30 @@
+# The configuration of the tests with a name that starts with real-. They run
+# with --no-cluster, because each one makes its own cluster. Chainsaw then
+# panics in a catch with events or podLogs, so this file has only commands.
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: e2e-real
+spec:
+  namespace:
+    name: system-gitops
+  # All real- tests use one project folder.
+  execution:
+    parallel: 1
+  deletion:
+    propagation: Foreground
+  timeouts:
+    apply: 30s
+    assert: 2m
+    cleanup: 1m
+    delete: 1m
+    error: 30s
+    exec: 1m
+  error:
+    catch:
+      - command:
+          entrypoint: kubectl
+          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, get, 'pods,kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io', --all-namespaces]
+      - command:
+          entrypoint: kubectl
+          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, describe, 'jobs,contexts.windsorcli.dev,runs.windsorcli.dev', --namespace, system-gitops]

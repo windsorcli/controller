@@ -154,7 +154,7 @@ func TestBootstrapAndDown(t *testing.T) {
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Error(diff)
 	}
-	if _, err := os.Stat(filepath.Join(p.dir, ".git")); err != nil {
+	if _, err := os.Stat(filepath.Join(p.dir, "windsor.yaml")); err != nil {
 		t.Error(err)
 	}
 	if err := p.bootstrap(t.Context()); err == nil {

@@ -6,7 +6,6 @@ core:
   from: oci://ghcr.io/windsorcli/core:v0.9.1
   to: oci://ghcr.io/windsorcli/core:v0.9.2
 set:
-  - workstation.runtime=docker
   - controller.enabled=true
   - controller.drift.action=Report
   # core gives the CSI driver a Kustomization with force when a node has no
