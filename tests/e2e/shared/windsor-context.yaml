@@ -1,5 +1,5 @@
-# The data of the tests with a name that starts with real-. No released version
-# of core has the value controller.enabled yet. Before a real- test leaves the
+# The data of the tests with a name that starts with windsor-. No released version
+# of core has the value controller.enabled yet. Before a windsor- test leaves the
 # list of pending tests, set the two versions to releases that have it, and in
 # which an upgrade changes a Kustomization with force.
 core:

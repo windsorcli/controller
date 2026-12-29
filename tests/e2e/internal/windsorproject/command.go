@@ -1,7 +1,7 @@
-// Package real runs a released windsor in a project of its own, with a cluster
-// that windsor makes in Docker. The tests with a name that starts with real-
-// use it.
-package real
+// Package windsorproject runs a released windsor in a project of its own, with a
+// cluster that windsor makes in Docker. The tests with a name that starts with
+// windsor- use it.
+package windsorproject
 
 import (
 	"context"
@@ -23,15 +23,15 @@ import (
 )
 
 const usage = `Usage:
-  real bootstrap
-  real windsor [--answer <text>] [--kill-at-run] -- <argument>...
-  real upgrade
-  real set <key>=<value>...
-  real change
-  real destroy
-  real record
-  real check-removed
-  real down
+  windsor-project bootstrap
+  windsor-project windsor [--answer <text>] [--kill-at-run] -- <argument>...
+  windsor-project upgrade
+  windsor-project set <key>=<value>...
+  windsor-project change
+  windsor-project destroy
+  windsor-project record
+  windsor-project check-removed
+  windsor-project down
 
 bootstrap makes the project and runs windsor bootstrap.
 windsor runs windsor in the project. With --answer, windsor gets a terminal, and
@@ -55,8 +55,8 @@ const contextName = "e2e"
 
 // Paths from the folder of a test, which is the working directory of its commands.
 const (
-	projectDir = "../../../bin/e2e-real"
-	configFile = "../shared/real.yaml"
+	projectDir = "../../../bin/e2e-windsor-project"
+	configFile = "../shared/windsor-context.yaml"
 )
 
 type config struct {
@@ -96,7 +96,7 @@ func (p *project) run(ctx context.Context, args []string, configFile string, std
 		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
-	flags := flag.NewFlagSet("real "+args[0], flag.ContinueOnError)
+	flags := flag.NewFlagSet("windsor-project "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { _, _ = fmt.Fprint(stderr, usage) }
 	var answer string

@@ -1,18 +1,18 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-destroy
+  name: windsor-destroy
 spec:
   description: >-
     windsor destroy during a run waits for the Job, and leaves no cluster and no
     lock.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: start a run
       try:
         - command:
@@ -21,17 +21,17 @@ spec:
             check:
               ($stdout != ''): true
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [change]
             timeout: 1m
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --kill-at-run, --, apply]
             timeout: 30m
     - name: destroy the context during the run
       try:
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [destroy]
             timeout: 60m
     - name: check that no cluster and no lock is left
@@ -47,7 +47,7 @@ spec:
             check:
               ($stdout): ''
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, unlock]
             timeout: 1m
             check:
@@ -56,7 +56,7 @@ spec:
         # Terraform keeps this file next to a local state while it has the lock.
         - command:
             entrypoint: find
-            args: [../../../bin/e2e-real, -name, '*.tfstate.lock.info']
+            args: [../../../bin/e2e-windsor-project, -name, '*.tfstate.lock.info']
             check:
               ($error == null): true
               ($stdout): ''

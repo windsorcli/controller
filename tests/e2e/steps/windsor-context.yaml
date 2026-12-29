@@ -1,19 +1,19 @@
 # Makes a context, its cluster, and the controller in it with the windsor in
 # E2E_WINDSOR, and destroys them after the test. No other template works with
 # this cluster. A test that uses it gives the cluster to its steps with
-# clusters.real, as real-bootstrap does.
+# clusters.windsor, as windsor-bootstrap does.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: StepTemplate
 metadata:
-  name: real-context
+  name: windsor-context
 spec:
   try:
     - command:
-        entrypoint: real
+        entrypoint: windsor-project
         args: [bootstrap]
         timeout: 40m
   cleanup:
     - command:
-        entrypoint: real
+        entrypoint: windsor-project
         args: [down]
         timeout: 20m

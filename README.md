@@ -41,11 +41,11 @@ Install [aqua](https://aquaproj.github.io/), then:
 
 ```bash
 aqua i
-task            # build, lint, and test
-task generate   # generate the CRDs after a change in api/
-task images     # build the two container images
-task e2e        # run the end-to-end tests in a kind cluster
-task e2e:real   # run the end-to-end tests with a real windsor
+task              # build, lint, and test
+task generate     # generate the CRDs after a change in api/
+task images       # build the two container images
+task e2e          # run the end-to-end tests in a kind cluster
+task e2e:windsor  # run the end-to-end tests with the windsor CLI
 ```
 
 ## License

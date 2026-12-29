@@ -1,4 +1,4 @@
-package real
+package windsorproject
 
 import (
 	"bufio"
@@ -35,13 +35,13 @@ import (
 	"github.com/windsorcli/controller/tests/e2e/internal/handoff"
 )
 
-// TestMain runs this program as windsor when REAL_TEST_WINDSOR is set, and as
+// TestMain runs this program as windsor when FAKE_WINDSOR is set, and as
 // docker when its name is docker.
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "docker" {
 		os.Exit(removeAsRoot(os.Args[1:]))
 	}
-	switch os.Getenv("REAL_TEST_WINDSOR") {
+	switch os.Getenv("FAKE_WINDSOR") {
 	case "":
 		os.Exit(m.Run())
 	case "print":
@@ -65,7 +65,7 @@ func TestMain(m *testing.M) {
 
 func newProject(t *testing.T, mode string, objects ...client.Object) (*project, client.WithWatch, *bytes.Buffer) {
 	t.Helper()
-	t.Setenv("REAL_TEST_WINDSOR", mode)
+	t.Setenv("FAKE_WINDSOR", mode)
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
 		if err := add(scheme); err != nil {
@@ -87,7 +87,7 @@ func TestRunNeedsWindsor(t *testing.T) {
 	p := &project{dir: t.TempDir(), stdout: io.Discard}
 	for _, args := range [][]string{{"bootstrap"}, {"windsor", "--", "apply"}, {"upgrade"}, {"destroy"}, {"down"}} {
 		var stderr bytes.Buffer
-		if code := p.run(t.Context(), args, "../../shared/real.yaml", &stderr); code != 1 || !strings.Contains(stderr.String(), "E2E_WINDSOR is not set") {
+		if code := p.run(t.Context(), args, "../../shared/windsor-context.yaml", &stderr); code != 1 || !strings.Contains(stderr.String(), "E2E_WINDSOR is not set") {
 			t.Errorf("%v: exit code %d, stderr %q", args, code, stderr.String())
 		}
 	}
@@ -107,7 +107,7 @@ func TestRunArguments(t *testing.T) {
 		"down without a project":  {[]string{"down"}, 0},
 		"set without a key value": {[]string{"set"}, 2},
 	} {
-		if code := p.run(t.Context(), test.args, "../../shared/real.yaml", io.Discard); code != test.code {
+		if code := p.run(t.Context(), test.args, "../../shared/windsor-context.yaml", io.Discard); code != test.code {
 			t.Errorf("%s: exit code %d, want %d", name, code, test.code)
 		}
 	}

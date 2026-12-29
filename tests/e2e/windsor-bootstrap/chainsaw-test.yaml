@@ -1,20 +1,20 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-bootstrap
+  name: windsor-bootstrap
 spec:
   description: >-
     windsor bootstrap creates a cluster, installs the controller, and hands over
     the cluster layer. No Job in the cluster runs Terraform.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: check that the controller runs
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -23,7 +23,7 @@ spec:
             check:
               (length(json_parse($stdout).items[?spec.template.spec.containers[?contains(image, '/controller@sha256:')] && (status.availableReplicas || `0`) > `0`])): 1
     - name: check that the run of the handoff applied
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -59,7 +59,7 @@ spec:
                   outcome:
                     clusterChanged: true
     - name: check that the run made the cluster layer
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -80,7 +80,7 @@ spec:
             check:
               ($names[?!contains($made, @)]): []
     - name: check that no Job runs Terraform
-      cluster: real
+      cluster: windsor
       try:
         # The controller made at least the plan Job and the apply Job.
         - command:

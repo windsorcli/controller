@@ -1,4 +1,4 @@
-package real
+package windsorproject
 
 import (
 	"bytes"
@@ -31,8 +31,8 @@ const pollInterval = 200 * time.Millisecond
 // destroyedFile is in the project after windsor destroyed the context.
 const destroyedFile = "destroyed"
 
-// removerImage is a stage of tests/e2e/real.Dockerfile.
-const removerImage = "real-remover:dev"
+// removerImage is a stage of tests/e2e/windsor.Dockerfile.
+const removerImage = "windsor-remover:dev"
 
 // environment returns env with no variable that points windsor or its tools at
 // another project or cluster. windsor asks a question only outside of a CI job.
@@ -93,7 +93,7 @@ func runInTerminal(cmd *exec.Cmd, answer string, stdout io.Writer) error {
 
 func (p *project) bootstrap(ctx context.Context) error {
 	if _, err := os.Stat(p.dir); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s exists. Run 'real down' to remove the context of an earlier test (%w)", p.dir, err)
+		return fmt.Errorf("%s exists. Run 'windsor-project down' to remove the context of an earlier test (%w)", p.dir, err)
 	}
 	if err := os.MkdirAll(p.dir, 0o750); err != nil {
 		return err

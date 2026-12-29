@@ -1,20 +1,20 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-upgrade
+  name: windsor-upgrade
 spec:
   description: >-
     windsor upgrade changes the version of a source through a Run. The plan warns
     about a Kustomization with force.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: upgrade the source
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -24,7 +24,7 @@ spec:
               - name: before
                 value: (json_parse($stdout).spec.blueprint.sources[?name == 'core'] | [0].url)
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [upgrade]
             timeout: 60m
             outputs:

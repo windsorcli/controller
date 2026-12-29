@@ -113,31 +113,31 @@ controller. Its `kustomization.yaml` takes `config/controller`, sets the
 images, and says what the installed controller MUST do. Each test that
 needs the controller starts with the step `steps/install-controller.yaml`.
 
-### Tests with a real windsor
+### Tests with the windsor CLI
 
-The tests with the prefix `real-` run a real `windsor`, whose path is in
-`E2E_WINDSOR`. In the kind shards nothing sets it, so there they fail in
-their first step and stay in the pending list. `task e2e:real` builds
-`windsor` and runs them. Each test makes its own cluster in Docker with
-`windsor bootstrap` and removes it, one test at a time. `task e2e:real` fails
-when a pending test fails at its bootstrap. Give Docker 5 CPUs, 12 GiB of
-memory, and 60 GiB of disk.
+The tests with the prefix `windsor-` run the `windsor` CLI, whose path is in
+`E2E_WINDSOR`. The other tests use the stub. In the kind shards nothing sets
+`E2E_WINDSOR`, so there the `windsor-` tests fail in their first step and stay
+in the pending list. `task e2e:windsor` builds `windsor` and runs them. Each
+test makes its own cluster in Docker with `windsor bootstrap` and removes it,
+one test at a time. `task e2e:windsor` fails when a pending test fails at its
+bootstrap. Give Docker 5 CPUs, 12 GiB of memory, and 60 GiB of disk.
 
 - Run one test with
-  `task e2e:real -- --include-test-regex 'chainsaw/real-bootstrap$'`.
-- `task e2e:real:down` removes the context that an interrupted test left in
-  `bin/e2e-real`. Run it before you delete that folder.
-- In CI, start the workflow `Real windsor` by hand. No required check needs
+  `task e2e:windsor -- --include-test-regex 'chainsaw/windsor-bootstrap$'`.
+- `task e2e:windsor:down` removes the context that an interrupted test left in
+  `bin/e2e-windsor-project`. Run it before you delete that folder.
+- In CI, start the workflow `e2e with windsor` by hand. No required check needs
   it.
 
 Two settings choose the versions:
 
-- `WINDSOR_VERSION` in `tests/e2e/real.Dockerfile` is a release, a
+- `WINDSOR_VERSION` in `tests/e2e/windsor.Dockerfile` is a release, a
   pre-release, or a commit of `github.com/windsorcli/cli`. The same build is
-  in the image `runner-real:dev`, which `task e2e:real:build` makes.
-- `core.from` and `core.to` in `tests/e2e/shared/real.yaml` are the OCI
-  references of the `core` that the tests install and of the one they upgrade
-  to.
+  in the image `runner-windsor:dev`, which `task e2e:windsor:build` makes.
+- `core.from` and `core.to` in `tests/e2e/shared/windsor-context.yaml` are the
+  OCI references of the `core` that the tests install and of the one they
+  upgrade to.
 
 The kernel of the Docker host MUST have the module `br_netfilter`. Without it
 flannel stops, no pod gets a network, and the bootstrap fails at `gitops/flux`

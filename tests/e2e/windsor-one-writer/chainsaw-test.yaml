@@ -1,21 +1,21 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-one-writer
+  name: windsor-one-writer
 spec:
   description: >-
     windsor refuses a direct write when a Context exists, permits it with suspend,
     and stops when the controller does not answer. When the controller is turned
     off, none of its Roles, Secrets, or ServiceAccounts stay.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: check that windsor refuses a direct write
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -35,7 +35,7 @@ spec:
               - name: uid
                 value: (json_parse($stdout).metadata.uid)
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, destroy, kustomize, $NAME, --confirm=$NAME]
             env:
               - name: NAME
@@ -55,7 +55,7 @@ spec:
               (json_parse($stdout).metadata.uid): ($uid)
               (json_parse($stdout).metadata.deletionTimestamp == null): true
     - name: check that windsor writes directly while the Context is suspended
-      cluster: real
+      cluster: windsor
       try:
         - patch:
             resource:
@@ -80,11 +80,11 @@ spec:
               - name: names
                 value: (json_parse($stdout).items[].metadata.name)
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [change]
             timeout: 1m
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, apply]
             timeout: 30m
             check:
@@ -111,7 +111,7 @@ spec:
               spec:
                 suspend: false
     - name: check that windsor stops when the controller does not answer
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -148,7 +148,7 @@ spec:
               - name: specs
                 value: (sort_by(json_parse($stdout).items[].{name:metadata.name,uid:metadata.uid,generation:metadata.generation}, &name))
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, apply]
             timeout: 30m
             check:
@@ -178,10 +178,10 @@ spec:
               spec:
                 suspend: false
     - name: turn the controller off
-      cluster: real
+      cluster: windsor
       try:
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, apply]
             timeout: 30m
         - command:
@@ -201,15 +201,15 @@ spec:
             check:
               (length(json_parse($stdout).items) > `0`): true
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [record]
             timeout: 1m
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [set, controller.enabled=false]
             timeout: 1m
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, apply]
             timeout: 30m
         - error:
@@ -218,7 +218,7 @@ spec:
               apiVersion: windsorcli.dev/v1alpha1
               kind: Context
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [check-removed]
             timeout: 3m
         - command:

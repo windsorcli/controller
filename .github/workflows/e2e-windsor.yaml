@@ -1,4 +1,4 @@
-name: Real windsor
+name: e2e with windsor
 
 # Someone starts these tests by hand, because each one makes a full cluster and
 # takes many minutes. The check e2e does not need this job.
@@ -6,19 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: The test to run, such as real-bootstrap. Leave it empty to run all of them.
+        description: The test to run, such as windsor-bootstrap. Leave it empty to run all of them.
         type: string
 
 concurrency:
-  group: e2e-real-${{ github.ref }}
+  group: e2e-windsor-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  e2e-real:
-    name: e2e with a real windsor
+  e2e-windsor:
+    name: e2e with windsor
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -44,10 +44,10 @@ jobs:
           if [ -n "$TEST" ]; then
             set -- --include-test-regex "chainsaw/$TEST\$"
           fi
-          task e2e:real -- "$@"
+          task e2e:windsor -- "$@"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-real-report
+          name: e2e-windsor-report
           path: bin/e2e-windsor/report.json
           retention-days: 7
