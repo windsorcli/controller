@@ -1,4 +1,4 @@
-package real
+package windsorproject
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,9 @@ const pollInterval = 200 * time.Millisecond
 
 // destroyedFile is in the project after windsor destroyed the context.
 const destroyedFile = "destroyed"
+
+// removerImage is a stage of tests/e2e/windsor.Dockerfile.
+const removerImage = "windsor-remover:dev"
 
 // environment returns env with no variable that points windsor or its tools at
 // another project or cluster. windsor asks a question only outside of a CI job.
@@ -89,16 +93,14 @@ func runInTerminal(cmd *exec.Cmd, answer string, stdout io.Writer) error {
 
 func (p *project) bootstrap(ctx context.Context) error {
 	if _, err := os.Stat(p.dir); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s exists. Run 'real down' to remove the context of an earlier test (%w)", p.dir, err)
+		return fmt.Errorf("%s exists. Run 'windsor-project down' to remove the context of an earlier test (%w)", p.dir, err)
 	}
 	if err := os.MkdirAll(p.dir, 0o750); err != nil {
 		return err
 	}
-	// windsor finds the root of its project with git.
-	git := exec.CommandContext(ctx, "git", "init", "--quiet")
-	git.Dir = p.dir
-	if out, err := git.CombinedOutput(); err != nil {
-		return fmt.Errorf("git init: %w: %s", err, out)
+	// Without this file, windsor uses the project ~/.config/windsor of the user.
+	if err := os.WriteFile(filepath.Join(p.dir, "windsor.yaml"), []byte("version: v1alpha2\n"), 0o600); err != nil {
+		return err
 	}
 	args := []string{"bootstrap", contextName, "--platform", "docker", "--blueprint", p.config.Core.From, "--yes"}
 	for _, value := range p.config.Set {
@@ -112,6 +114,22 @@ func (p *project) down(ctx context.Context) error {
 		if err := p.exec(ctx, "", "destroy", "--confirm="+contextName); err != nil {
 			return err
 		}
+	}
+	return p.remove(ctx)
+}
+
+// remove deletes the project. On Linux the containers of windsor write their
+// caches in it as root, so a container has to delete those files.
+func (p *project) remove(ctx context.Context) error {
+	err := os.RemoveAll(p.dir)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--volume", p.dir+":/project", removerImage, //nolint:gosec // The path is that of the project.
+		"rm", "-rf", "/project/.windsor")
+	cmd.Stdout, cmd.Stderr = p.stdout, p.stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("delete the files of root in %s: %w", p.dir, err)
 	}
 	return os.RemoveAll(p.dir)
 }

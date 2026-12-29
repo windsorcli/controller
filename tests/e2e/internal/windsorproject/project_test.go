@@ -1,4 +1,4 @@
-package real
+package windsorproject
 
 import (
 	"bufio"
@@ -35,9 +35,13 @@ import (
 	"github.com/windsorcli/controller/tests/e2e/internal/handoff"
 )
 
-// TestMain runs this program as windsor when REAL_TEST_WINDSOR is set.
+// TestMain runs this program as windsor when FAKE_WINDSOR is set, and as
+// docker when its name is docker.
 func TestMain(m *testing.M) {
-	switch os.Getenv("REAL_TEST_WINDSOR") {
+	if filepath.Base(os.Args[0]) == "docker" {
+		os.Exit(removeAsRoot(os.Args[1:]))
+	}
+	switch os.Getenv("FAKE_WINDSOR") {
 	case "":
 		os.Exit(m.Run())
 	case "print":
@@ -61,7 +65,7 @@ func TestMain(m *testing.M) {
 
 func newProject(t *testing.T, mode string, objects ...client.Object) (*project, client.WithWatch, *bytes.Buffer) {
 	t.Helper()
-	t.Setenv("REAL_TEST_WINDSOR", mode)
+	t.Setenv("FAKE_WINDSOR", mode)
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
 		if err := add(scheme); err != nil {
@@ -83,7 +87,7 @@ func TestRunNeedsWindsor(t *testing.T) {
 	p := &project{dir: t.TempDir(), stdout: io.Discard}
 	for _, args := range [][]string{{"bootstrap"}, {"windsor", "--", "apply"}, {"upgrade"}, {"destroy"}, {"down"}} {
 		var stderr bytes.Buffer
-		if code := p.run(t.Context(), args, "../../shared/real.yaml", &stderr); code != 1 || !strings.Contains(stderr.String(), "E2E_WINDSOR is not set") {
+		if code := p.run(t.Context(), args, "../../shared/windsor-context.yaml", &stderr); code != 1 || !strings.Contains(stderr.String(), "E2E_WINDSOR is not set") {
 			t.Errorf("%v: exit code %d, stderr %q", args, code, stderr.String())
 		}
 	}
@@ -103,7 +107,7 @@ func TestRunArguments(t *testing.T) {
 		"down without a project":  {[]string{"down"}, 0},
 		"set without a key value": {[]string{"set"}, 2},
 	} {
-		if code := p.run(t.Context(), test.args, "../../shared/real.yaml", io.Discard); code != test.code {
+		if code := p.run(t.Context(), test.args, "../../shared/windsor-context.yaml", io.Discard); code != test.code {
 			t.Errorf("%s: exit code %d, want %d", name, code, test.code)
 		}
 	}
@@ -154,7 +158,7 @@ func TestBootstrapAndDown(t *testing.T) {
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Error(diff)
 	}
-	if _, err := os.Stat(filepath.Join(p.dir, ".git")); err != nil {
+	if _, err := os.Stat(filepath.Join(p.dir, "windsor.yaml")); err != nil {
 		t.Error(err)
 	}
 	if err := p.bootstrap(t.Context()); err == nil {
@@ -167,6 +171,52 @@ func TestBootstrapAndDown(t *testing.T) {
 	}
 	if diff := cmp.Diff("destroy --confirm=e2e\n", out.String()); diff != "" {
 		t.Error(diff)
+	}
+	if _, err := os.Stat(p.dir); !os.IsNotExist(err) {
+		t.Errorf("the project is still there: %v", err)
+	}
+}
+
+// removeAsRoot does what the container of a docker run with one volume does.
+func removeAsRoot(args []string) int {
+	i := slices.Index(args, "--volume")
+	dir, target, _ := strings.Cut(args[i+1], ":")
+	want := []string{"run", "--rm", "--volume", dir + ":" + target, removerImage, "rm", "-rf", target + "/.windsor"}
+	if !slices.Equal(args, want) {
+		fmt.Println("unexpected arguments", args)
+		return 1
+	}
+	if err := os.Chmod(filepath.Join(dir, ".windsor", "cache"), 0o700); err != nil { //nolint:gosec // A folder needs the x bit.
+		fmt.Println(err)
+		return 1
+	}
+	if err := os.RemoveAll(filepath.Join(dir, ".windsor")); err != nil { //nolint:gosec // The test sets the path.
+		fmt.Println(err)
+		return 1
+	}
+	return 0
+}
+
+func TestDownRemovesFilesOfRoot(t *testing.T) {
+	p, _, out := newProject(t, "print")
+	cache := filepath.Join(p.dir, ".windsor", "cache")
+	if err := os.MkdirAll(filepath.Join(cache, "docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o500); err != nil { //nolint:gosec // A folder needs the x bit.
+		t.Fatal(err)
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(program, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if err := p.down(t.Context()); err != nil {
+		t.Fatalf("%v, output %q", err, out.String())
 	}
 	if _, err := os.Stat(p.dir); !os.IsNotExist(err) {
 		t.Errorf("the project is still there: %v", err)

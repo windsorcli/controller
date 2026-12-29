@@ -15,8 +15,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	dir := flags.String("tests", "tests/e2e", "the folder with the tests")
 	file := flags.String("pending", "tests/e2e/pending.yaml", "the list of the tests that are expected to fail")
 	partial := flags.Bool("partial", false, "compare only the tests that ran")
+	mustPass := flags.String("must-pass", "", "the start of the name of one more step that must pass in a pending test")
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "usage: suite [--partial] [--tests <folder>] [--pending <file>] <report>...")
+		_, _ = fmt.Fprintln(stderr, "usage: suite [--partial] [--must-pass <step>] [--tests <folder>] [--pending <file>] <report>...")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -32,6 +33,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	suite.MustPass = *mustPass
 	results, err := LoadReports(flags.Args()...)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)

@@ -1,27 +1,27 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-disconnect
+  name: windsor-disconnect
 spec:
   description: >-
     The run finishes after the windsor process is killed, and the next windsor
     apply shows it.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: kill windsor during a run
-      cluster: real
+      cluster: windsor
       try:
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [change]
             timeout: 1m
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --kill-at-run, --, apply]
             timeout: 30m
             outputs:
@@ -69,7 +69,7 @@ spec:
               - name: runs
                 value: (sort(json_parse($stdout).items[?spec.trigger == 'Handoff'].metadata.name))
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --, apply]
             timeout: 30m
             check:

@@ -11,6 +11,18 @@ vars:
   # have a cluster.
   E2E_CLUSTER: 'controller-e2e-{{.ROOT_DIR | sha256sum | trunc 8}}{{.E2E_SUFFIX}}'
   E2E_KUBECONFIG: '{{.E2E_DIR}}/kubeconfig'
+  # The programs of the windsor- tests. The program windsor-project makes the
+  # project of the context in bin/e2e-windsor-project.
+  E2E_WINDSOR_DIR: '{{.ROOT_DIR}}/bin/e2e-windsor'
+  # windsor writes to ~/.config/windsor and Terraform reads ~/.terraformrc, so
+  # the windsor- tests have their own HOME. Docker and aqua need the paths that
+  # they otherwise find from HOME.
+  E2E_WINDSOR_ENV: >-
+    DOCKER_HOST="$(docker context inspect --format '{{`{{.Endpoints.docker.Host}}`}}')"
+    AQUA_ROOT_DIR="$(aqua root-dir)"
+    PATH="{{.E2E_WINDSOR_DIR}}:$(aqua root-dir)/bin:$PATH"
+    E2E_WINDSOR="{{.E2E_WINDSOR_DIR}}/windsor"
+    HOME="{{.E2E_WINDSOR_DIR}}/home"
 
 tasks:
   default:
@@ -48,7 +60,7 @@ tasks:
   test:
     desc: Run the end-to-end tests in the cluster. Pass arguments to Chainsaw after --
     cmds:
-      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff ./tests/e2e/cmd/probe ./tests/e2e/cmd/real ./tests/e2e/cmd/suite
+      - go build -o "{{.E2E_DIR}}/" ./tests/e2e/cmd/handoff ./tests/e2e/cmd/probe ./tests/e2e/cmd/windsor-project ./tests/e2e/cmd/suite
       - docker build --target controller --tag controller:dev .
       - docker build --target runner --tag runner:dev .
       - docker build --file tests/e2e/Dockerfile --target stub --tag windsor-stub:dev .
@@ -80,6 +92,47 @@ tasks:
             tests/e2e {{.CLI_ARGS}}
         ignore_error: true
       - '"{{.E2E_DIR}}/suite" {{if or .CLI_ARGS (ne .E2E_SHARDS "1")}}--partial{{end}} "{{.E2E_DIR}}/report.json"'
+
+  windsor:
+    desc: Run the tests with the windsor CLI. Each test makes its own cluster. Pass arguments to Chainsaw after --
+    preconditions:
+      - sh: test ! -e "{{.ROOT_DIR}}/bin/e2e-windsor-project"
+        msg: The context of an earlier test exists. Run 'task e2e:windsor:down' to remove it.
+    cmds:
+      - task: windsor:build
+      - rm -f "{{.E2E_WINDSOR_DIR}}/report.json"
+      - cmd: |
+          {{.E2E_WINDSOR_ENV}} chainsaw test --no-cluster --config tests/e2e/chainsaw-windsor.yaml \
+            --report-format JSON --report-path "{{.E2E_WINDSOR_DIR}}" --report-name report \
+            --include-test-regex 'chainsaw/windsor-' tests/e2e {{.CLI_ARGS}}
+        ignore_error: true
+      # The kind shards have no windsor, so there a pending test may fail at its
+      # bootstrap. Here that failure is a fault of the environment.
+      - '"{{.E2E_WINDSOR_DIR}}/suite" --partial --must-pass "bootstrap a context" "{{.E2E_WINDSOR_DIR}}/report.json"'
+
+  windsor:build:
+    desc: Build windsor for e2e:windsor, and the runner image that has it
+    cmds:
+      - mkdir -p "{{.E2E_WINDSOR_DIR}}/home"
+      - go build -o "{{.E2E_WINDSOR_DIR}}/" ./tests/e2e/cmd/windsor-project ./tests/e2e/cmd/suite
+      - docker build --file tests/e2e/windsor.Dockerfile --target windsor --platform "{{OS}}/{{ARCH}}" --output "{{.E2E_WINDSOR_DIR}}" .
+      - docker build --target runner --tag runner:dev .
+      - docker build --file tests/e2e/windsor.Dockerfile --target runner --tag runner-windsor:dev .
+      - docker build --file tests/e2e/windsor.Dockerfile --target remover --tag windsor-remover:dev .
+      - docker run --rm --entrypoint windsor runner-windsor:dev version
+
+  windsor:down:
+    desc: Remove the context that an interrupted test of e2e:windsor left
+    # The program windsor-project finds the project from the folder of a test.
+    dir: tests/e2e/windsor-bootstrap
+    cmds:
+      # windsor destroy fails on a cluster without the CRDs of Flux. A bootstrap
+      # that stopped before Flux made only Terraform components.
+      - |
+        {{.E2E_WINDSOR_ENV}} "{{.E2E_WINDSOR_DIR}}/windsor-project" down || {
+          (cd "{{.ROOT_DIR}}/bin/e2e-windsor-project" && {{.E2E_WINDSOR_ENV}} windsor destroy terraform --confirm=e2e && touch destroyed) &&
+          {{.E2E_WINDSOR_ENV}} "{{.E2E_WINDSOR_DIR}}/windsor-project" down
+        }
 
   check:
     desc: Compare the reports of all shards with the pending list. Pass the reports after --

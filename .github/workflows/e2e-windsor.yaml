@@ -1,0 +1,53 @@
+name: e2e with windsor
+
+# Someone starts these tests by hand, because each one makes a full cluster and
+# takes many minutes. The check e2e does not need this job.
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: The test to run, such as windsor-bootstrap. Leave it empty to run all of them.
+        type: string
+
+concurrency:
+  group: e2e-windsor-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-windsor:
+    name: e2e with windsor
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      # The nodes run in containers, and their images fill the default disk.
+      - name: Prepare the runner for a cluster in Docker
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.7 # renovate: depName=aquaproj/aqua
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run the tests
+        env:
+          TEST: ${{ inputs.test }}
+        run: |
+          if [ -n "$TEST" ]; then
+            set -- --include-test-regex "chainsaw/$TEST\$"
+          fi
+          task e2e:windsor -- "$@"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-windsor-report
+          path: bin/e2e-windsor/report.json
+          retention-days: 7

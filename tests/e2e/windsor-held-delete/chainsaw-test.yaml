@@ -1,21 +1,21 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: real-held-delete
+  name: windsor-held-delete
 spec:
   description: >-
     A delete that the plan did not show is held. windsor approve releases it. The
     plan marks the delete of a HelmRelease, and the objects of the release go with
     it.
   clusters:
-    real:
-      kubeconfig: ../../../bin/e2e-real/contexts/e2e/.kube/config
+    windsor:
+      kubeconfig: ../../../bin/e2e-windsor-project/contexts/e2e/.kube/config
   steps:
     - name: bootstrap a context with the released windsor
       use:
-        template: ../steps/real-context.yaml
+        template: ../steps/windsor-context.yaml
     - name: check that the release has a Deployment
-      cluster: real
+      cluster: windsor
       try:
         - assert:
             timeout: 5m
@@ -39,7 +39,7 @@ spec:
     # windsor shows every delete that its own plan has, so the test takes the
     # Kustomizations out of the Context itself, with no entry in removals.
     - name: remove the database from the Context
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -94,7 +94,7 @@ spec:
                 namespace: system-database
                 (deletionTimestamp == null): true
     - name: approve the run
-      cluster: real
+      cluster: windsor
       try:
         - command:
             entrypoint: kubectl
@@ -104,7 +104,7 @@ spec:
               - name: run
                 value: (json_parse($stdout).items[?status.phase == 'Held'] | [0].metadata.name)
         - command:
-            entrypoint: real
+            entrypoint: windsor-project
             args: [windsor, --answer, 'y', --, approve, $RUN]
             env:
               - name: RUN
@@ -134,7 +134,7 @@ spec:
                 (approval.name != null): true
                 (approval.approvedBy != null): true
     - name: check that the release and its objects are gone
-      cluster: real
+      cluster: windsor
       try:
         - error:
             timeout: 5m

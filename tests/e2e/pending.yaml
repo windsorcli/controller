@@ -1,8 +1,8 @@
 # The tests that fail because the controller does not have the function yet. The
 # pull request that makes a test pass MUST remove its name.
-- real-bootstrap
-- real-destroy
-- real-disconnect
-- real-held-delete
-- real-one-writer
-- real-upgrade
+- windsor-bootstrap
+- windsor-destroy
+- windsor-disconnect
+- windsor-held-delete
+- windsor-one-writer
+- windsor-upgrade
