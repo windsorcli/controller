@@ -31,6 +31,9 @@ var cleanupSteps = []string{"cleanup (", "@cleanup"}
 type Suite struct {
 	Tests   []string
 	Pending []string
+	// MustPass starts the name of one more step that must pass in a pending
+	// test, as SetUp does. When it is empty, there is no such step.
+	MustPass string
 }
 
 // Load reads the names of the tests below dir and the pending list in file.
@@ -182,7 +185,7 @@ func (s Suite) Check(results []Result, partial bool) Verdict {
 			problem("%s failed outside of its steps.", result.Name)
 		case !pending:
 			problem("%s failed at the step %q, and it is not in the pending list.", result.Name, step)
-		case strings.HasPrefix(step, SetUp):
+		case strings.HasPrefix(step, SetUp), s.MustPass != "" && strings.HasPrefix(step, s.MustPass):
 			problem("%s is pending, and it failed at the step %q, which must pass.", result.Name, step)
 		default:
 			v.Pending = append(v.Pending, fmt.Sprintf("%s: %s", result.Name, step))

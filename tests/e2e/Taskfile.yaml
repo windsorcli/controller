@@ -105,7 +105,9 @@ tasks:
             --report-format JSON --report-path "{{.REAL_DIR}}" --report-name report \
             --include-test-regex 'chainsaw/real-' tests/e2e {{.CLI_ARGS}}
         ignore_error: true
-      - '"{{.REAL_DIR}}/suite" --partial "{{.REAL_DIR}}/report.json"'
+      # The kind shards have no windsor, so there a pending test may fail at its
+      # bootstrap. Here that failure is a fault of the environment.
+      - '"{{.REAL_DIR}}/suite" --partial --must-pass "bootstrap a context" "{{.REAL_DIR}}/report.json"'
 
   real:build:
     desc: Build the windsor of the real tests, and the runner image that has it

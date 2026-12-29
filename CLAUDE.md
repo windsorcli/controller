@@ -119,8 +119,9 @@ The tests with the prefix `real-` run a real `windsor`, whose path is in
 `E2E_WINDSOR`. In the kind shards nothing sets it, so there they fail in
 their first step and stay in the pending list. `task e2e:real` builds
 `windsor` and runs them. Each test makes its own cluster in Docker with
-`windsor bootstrap` and removes it, one test at a time. Give Docker 5 CPUs,
-12 GiB of memory, and 60 GiB of disk.
+`windsor bootstrap` and removes it, one test at a time. `task e2e:real` fails
+when a pending test fails at its bootstrap. Give Docker 5 CPUs, 12 GiB of
+memory, and 60 GiB of disk.
 
 - Run one test with
   `task e2e:real -- --include-test-regex 'chainsaw/real-bootstrap$'`.

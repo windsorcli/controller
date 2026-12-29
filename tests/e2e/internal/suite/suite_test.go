@@ -161,6 +161,37 @@ func TestRun(t *testing.T) {
 	}
 }
 
+func TestRunMustPass(t *testing.T) {
+	t.Parallel()
+	built := result("built", passed)
+	bootstrapFails := result("missing", failed, Step{"bootstrap a context", failed})
+	laterFails := result("missing", failed, Step{"bootstrap a context", passed}, Step{"wait for the run", failed})
+
+	tests := map[string]struct {
+		flags  []string
+		result Result
+		code   int
+		want   string
+	}{
+		"the step fails":                  {[]string{"--must-pass", "bootstrap"}, bootstrapFails, 1, `it failed at the step "bootstrap a context", which must pass.`},
+		"a later step fails":              {[]string{"--must-pass", "bootstrap"}, laterFails, 0, "missing: wait for the run"},
+		"the step fails without the flag": {nil, bootstrapFails, 0, "missing: bootstrap a context"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			args := append(test.flags, write(t, "- missing\n", built, test.result)...)
+			if code := Run(args, &out, &out); code != test.code {
+				t.Errorf("exit code %d, want %d", code, test.code)
+			}
+			if !strings.Contains(out.String(), test.want) {
+				t.Errorf("the output does not have %q:\n%s", test.want, out.String())
+			}
+		})
+	}
+}
+
 func TestRunRefuses(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
