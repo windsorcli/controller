@@ -115,6 +115,7 @@ tasks:
       - docker build --file tests/e2e/real.Dockerfile --target windsor --platform "{{OS}}/{{ARCH}}" --output "{{.REAL_DIR}}" .
       - docker build --target runner --tag runner:dev .
       - docker build --file tests/e2e/real.Dockerfile --target runner --tag runner-real:dev .
+      - docker build --file tests/e2e/real.Dockerfile --target remover --tag real-remover:dev .
       - docker run --rm --entrypoint windsor runner-real:dev version
 
   real:down:
@@ -126,9 +127,8 @@ tasks:
       # that stopped before Flux made only Terraform components.
       - |
         {{.REAL_ENV}} "{{.REAL_DIR}}/real" down || {
-          cd "{{.ROOT_DIR}}/bin/e2e-real" &&
-          {{.REAL_ENV}} windsor destroy terraform --confirm=e2e &&
-          rm -rf "{{.ROOT_DIR}}/bin/e2e-real"
+          (cd "{{.ROOT_DIR}}/bin/e2e-real" && {{.REAL_ENV}} windsor destroy terraform --confirm=e2e && touch destroyed) &&
+          {{.REAL_ENV}} "{{.REAL_DIR}}/real" down
         }
 
   check:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,9 @@ const pollInterval = 200 * time.Millisecond
 
 // destroyedFile is in the project after windsor destroyed the context.
 const destroyedFile = "destroyed"
+
+// removerImage is a stage of tests/e2e/real.Dockerfile.
+const removerImage = "real-remover:dev"
 
 // environment returns env with no variable that points windsor or its tools at
 // another project or cluster. windsor asks a question only outside of a CI job.
@@ -110,6 +114,22 @@ func (p *project) down(ctx context.Context) error {
 		if err := p.exec(ctx, "", "destroy", "--confirm="+contextName); err != nil {
 			return err
 		}
+	}
+	return p.remove(ctx)
+}
+
+// remove deletes the project. On Linux the containers of windsor write their
+// caches in it as root, so a container has to delete those files.
+func (p *project) remove(ctx context.Context) error {
+	err := os.RemoveAll(p.dir)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--volume", p.dir+":/project", removerImage, //nolint:gosec // The path is that of the project.
+		"rm", "-rf", "/project/.windsor")
+	cmd.Stdout, cmd.Stderr = p.stdout, p.stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("delete the files of root in %s: %w", p.dir, err)
 	}
 	return os.RemoveAll(p.dir)
 }

@@ -15,3 +15,7 @@ COPY --from=build /out/windsor /windsor
 # The image runner:dev of the root Dockerfile, with windsor on its PATH.
 FROM runner:dev AS runner
 COPY --from=build /out/windsor /usr/local/bin/windsor
+
+# The program real runs this image to delete the files that containers wrote as
+# root.
+FROM busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 AS remover

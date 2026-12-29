@@ -35,8 +35,12 @@ import (
 	"github.com/windsorcli/controller/tests/e2e/internal/handoff"
 )
 
-// TestMain runs this program as windsor when REAL_TEST_WINDSOR is set.
+// TestMain runs this program as windsor when REAL_TEST_WINDSOR is set, and as
+// docker when its name is docker.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "docker" {
+		os.Exit(removeAsRoot(os.Args[1:]))
+	}
 	switch os.Getenv("REAL_TEST_WINDSOR") {
 	case "":
 		os.Exit(m.Run())
@@ -167,6 +171,52 @@ func TestBootstrapAndDown(t *testing.T) {
 	}
 	if diff := cmp.Diff("destroy --confirm=e2e\n", out.String()); diff != "" {
 		t.Error(diff)
+	}
+	if _, err := os.Stat(p.dir); !os.IsNotExist(err) {
+		t.Errorf("the project is still there: %v", err)
+	}
+}
+
+// removeAsRoot does what the container of a docker run with one volume does.
+func removeAsRoot(args []string) int {
+	i := slices.Index(args, "--volume")
+	dir, target, _ := strings.Cut(args[i+1], ":")
+	want := []string{"run", "--rm", "--volume", dir + ":" + target, removerImage, "rm", "-rf", target + "/.windsor"}
+	if !slices.Equal(args, want) {
+		fmt.Println("unexpected arguments", args)
+		return 1
+	}
+	if err := os.Chmod(filepath.Join(dir, ".windsor", "cache"), 0o700); err != nil { //nolint:gosec // A folder needs the x bit.
+		fmt.Println(err)
+		return 1
+	}
+	if err := os.RemoveAll(filepath.Join(dir, ".windsor")); err != nil { //nolint:gosec // The test sets the path.
+		fmt.Println(err)
+		return 1
+	}
+	return 0
+}
+
+func TestDownRemovesFilesOfRoot(t *testing.T) {
+	p, _, out := newProject(t, "print")
+	cache := filepath.Join(p.dir, ".windsor", "cache")
+	if err := os.MkdirAll(filepath.Join(cache, "docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o500); err != nil { //nolint:gosec // A folder needs the x bit.
+		t.Fatal(err)
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(program, filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if err := p.down(t.Context()); err != nil {
+		t.Fatalf("%v, output %q", err, out.String())
 	}
 	if _, err := os.Stat(p.dir); !os.IsNotExist(err) {
 		t.Errorf("the project is still there: %v", err)
