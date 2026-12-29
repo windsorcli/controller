@@ -138,10 +138,19 @@ Two settings choose the versions:
   references of the `core` that the tests install and of the one they upgrade
   to.
 
+The kernel of the Docker host MUST have the module `br_netfilter`. Without it
+flannel stops, no pod gets a network, and the bootstrap fails at `gitops/flux`
+with `context deadline exceeded`.
+
 On macOS, `windsor` publishes the DNS port of the cluster on `127.0.0.1:53`
 of the Docker host. Colima runs `dnsmasq` on that port of its VM, and the
-bootstrap fails with `address already in use`. Free the port in a Colima
-profile that you use only for these tests:
+bootstrap fails with `address already in use`.
+
+Fix both in a Colima profile that you use only for these tests:
+
+```bash
+colima ssh -p <profile> -- sudo sh -c 'echo br_netfilter > /etc/modules-load.d/02-e2e.conf && modprobe br_netfilter'
+```
 
 ```bash
 colima ssh -p <profile> -- sudo sh -c 'echo except-interface=lo > /etc/dnsmasq.d/02-e2e.conf && systemctl restart dnsmasq'

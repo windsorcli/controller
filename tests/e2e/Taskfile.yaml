@@ -122,7 +122,14 @@ tasks:
     # The program real finds the project from the folder of a test.
     dir: tests/e2e/real-bootstrap
     cmds:
-      - '{{.REAL_ENV}} "{{.REAL_DIR}}/real" down'
+      # windsor destroy fails on a cluster without the CRDs of Flux. A bootstrap
+      # that stopped before Flux made only Terraform components.
+      - |
+        {{.REAL_ENV}} "{{.REAL_DIR}}/real" down || {
+          cd "{{.ROOT_DIR}}/bin/e2e-real" &&
+          {{.REAL_ENV}} windsor destroy terraform --confirm=e2e &&
+          rm -rf "{{.ROOT_DIR}}/bin/e2e-real"
+        }
 
   check:
     desc: Compare the reports of all shards with the pending list. Pass the reports after --

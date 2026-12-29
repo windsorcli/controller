@@ -21,10 +21,18 @@ spec:
     error: 30s
     exec: 1m
   error:
+    # kubectl shows nothing when the cluster does not have one of the kinds, so
+    # the kinds of a CRD are in their own commands.
     catch:
       - command:
           entrypoint: kubectl
-          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, get, 'pods,kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io', --all-namespaces]
+          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, get, 'nodes,pods', --all-namespaces, --output=wide]
+      - command:
+          entrypoint: kubectl
+          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, get, events, --all-namespaces, --field-selector=type=Warning, --sort-by=.lastTimestamp]
+      - command:
+          entrypoint: kubectl
+          args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, get, 'kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io', --all-namespaces]
       - command:
           entrypoint: kubectl
           args: [--kubeconfig, ../../../bin/e2e-real/contexts/e2e/.kube/config, describe, 'jobs,contexts.windsorcli.dev,runs.windsorcli.dev', --namespace, system-gitops]
