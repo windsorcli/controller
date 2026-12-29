@@ -3,8 +3,6 @@ name: Real windsor
 # Someone starts these tests by hand, because each one makes a full cluster and
 # takes many minutes. The check e2e does not need this job.
 on:
-  push:
-    branches: [chore/m4-real-environment]
   workflow_dispatch:
     inputs:
       test:
@@ -41,7 +39,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Run the tests
         env:
-          TEST: ${{ inputs.test || 'real-bootstrap' }}
+          TEST: ${{ inputs.test }}
         run: |
           if [ -n "$TEST" ]; then
             set -- --include-test-regex "chainsaw/$TEST\$"
