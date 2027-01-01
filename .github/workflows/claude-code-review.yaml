@@ -52,7 +52,7 @@ jobs:
           esac
 
       # A push starts no review, so without this step it would clear a failed
-      # one. The summary in the PR body records how the last review ended. The
+      # one. The summary in the PR body shows whether a review completed. The
       # condition is that of the thread check in the shared workflow.
       - name: On a push, require a completed review
         if: >-
@@ -62,6 +62,8 @@ jobs:
           github.event.pull_request.user.type != 'Bot' &&
           !contains(github.event.pull_request.labels.*.name, 'dependencies') &&
           !github.event.pull_request.draft
+        # `bash` adds pipefail, so a failed API call fails with its own error.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
