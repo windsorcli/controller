@@ -11,3 +11,5 @@ Report as important:
 - A PR that removes a name from `tests/e2e/pending.yaml` and also changes what that test asserts.
 
 Do not report formatting or lint findings, because CI runs `golangci-lint`. Do not review the generated CRDs or `zz_generated.deepcopy.go`.
+
+The shared workflow that `claude-code-review.yaml` calls sets the job conditions, permissions, concurrency, and credential scan. Do not report one as missing from the caller.
