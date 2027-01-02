@@ -1,7 +1,8 @@
 FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 # The windsor of the tests with a name that starts with windsor-. It can be a
 # release, a pre-release, or a commit of github.com/windsorcli/cli.
-ARG WINDSOR_VERSION=v0.10.3
+# renovate: windsor-cli
+ARG WINDSOR_VERSION=8043f8d3b0e6a7441a927b6a424313ed0e640ddc
 ARG TARGETOS TARGETARCH
 # Go refuses GOBIN for another platform and uses a folder in /go/bin instead.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
