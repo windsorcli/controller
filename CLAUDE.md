@@ -137,7 +137,7 @@ Two settings choose the versions:
   full SHA of a commit of `windsorcli/cli` `main`, and on a release it is an
   exact version. Renovate updates it because of the comment on the line above.
   The same build is in the image `runner-windsor:dev`, which
-  `task e2e:windsor:build` makes.
+  `task e2e:windsor:build` makes. The CI job `image (runner)` builds it.
 - `core.from` and `core.to` in `tests/e2e/shared/windsor-context.yaml` are the
   OCI references of the `core` that the tests install and of the one they
   upgrade to.
