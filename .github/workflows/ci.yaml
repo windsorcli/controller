@@ -70,6 +70,14 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: docker run --rm "$TARGET:ci" --version
+      # Renovate merges a new windsor CLI pin by itself, so a required check
+      # must build it. This step is in `image (runner)` because that check is
+      # required.
+      - name: Build the windsor CLI of the tests
+        if: matrix.target == 'runner'
+        run: |
+          docker build --file tests/e2e/windsor.Dockerfile --target windsor --output bin/windsor .
+          bin/windsor/windsor version
 
   e2e-shard:
     name: e2e (${{ matrix.shard }})

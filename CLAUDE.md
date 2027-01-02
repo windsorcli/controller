@@ -133,8 +133,11 @@ bootstrap. Give Docker 5 CPUs, 12 GiB of memory, and 60 GiB of disk.
 Two settings choose the versions:
 
 - `WINDSOR_VERSION` in `tests/e2e/windsor.Dockerfile` is a release, a
-  pre-release, or a commit of `github.com/windsorcli/cli`. The same build is
-  in the image `runner-windsor:dev`, which `task e2e:windsor:build` makes.
+  pre-release, or a commit of `github.com/windsorcli/cli`. On `main` it is the
+  full SHA of a commit of `windsorcli/cli` `main`, and on a release it is an
+  exact version. Renovate updates it because of the comment on the line above.
+  The same build is in the image `runner-windsor:dev`, which
+  `task e2e:windsor:build` makes. The CI job `image (runner)` builds it.
 - `core.from` and `core.to` in `tests/e2e/shared/windsor-context.yaml` are the
   OCI references of the `core` that the tests install and of the one they
   upgrade to.

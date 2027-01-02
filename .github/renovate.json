@@ -2,10 +2,19 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>aquaproj/aqua-renovate-config#2.16.0",
-    "github>windsorcli/.github//renovate/default#v2.6.1",
+    "github>windsorcli/.github//renovate/default#v3.0.0",
     "docker:pinDigests"
   ],
   "labels": ["dependencies"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/__fixtures__/**"
+  ],
   "kubernetes": {
     "managerFilePatterns": ["/^tests/e2e/cluster/.+\\.yaml$/"]
   },
@@ -18,18 +27,15 @@
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^envtest-v(?<version>.+)$",
       "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "description": "Update the windsor of the tests with the windsor CLI",
-      "managerFilePatterns": ["/^tests/e2e/windsor\\.Dockerfile$/"],
-      "matchStrings": ["ARG WINDSOR_VERSION=(?<currentValue>v\\S+)"],
-      "depNameTemplate": "windsorcli/cli",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
+    {
+      "description": "The tasks build these images of the tests, and no registry has them",
+      "matchFileNames": ["tests/e2e/**"],
+      "matchPackageNames": ["controller", "runner"],
+      "enabled": false
+    },
     {
       "description": "Raise the go directive in go.mod with each Go release",
       "matchManagers": ["gomod"],
